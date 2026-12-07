@@ -3,6 +3,15 @@ import { Users, Key, LogIn, UserPlus, Compass, ArrowRight, X, Trash2, FolderOpen
 import { auth, signOut } from '../firebase/config';
 import { useToast } from '../context/ToastContext';
 
+// Helper to get today's date and 7 days from now in YYYY-MM-DD format
+const getDefaultDates = () => {
+  const today = new Date();
+  const todayStr = today.toISOString().split('T')[0];
+  const nextWeek = new Date(today.getTime() + 7 * 24 * 60 * 60 * 1000);
+  const nextWeekStr = nextWeek.toISOString().split('T')[0];
+  return { todayStr, nextWeekStr };
+};
+
 export default function JoinTripModal({ 
   isOpen, 
   onClose, 
@@ -21,9 +30,11 @@ export default function JoinTripModal({
   const [tripName, setTripName] = useState('');
   const [origin, setOrigin] = useState('');
   const [destination, setDestination] = useState('');
-  const [startDate, setStartDate] = useState('2026-03-01');
-  const [endDate, setEndDate] = useState('2026-03-06');
   const [baseCurrency, setBaseCurrency] = useState('₹');
+  
+  const { todayStr, nextWeekStr } = getDefaultDates();
+  const [startDate, setStartDate] = useState(todayStr);
+  const [endDate, setEndDate] = useState(nextWeekStr);
 
   const { showToast } = useToast();
 
@@ -40,6 +51,12 @@ export default function JoinTripModal({
     
     if (isOpen && (wasClosed || tabChanged)) {
       setActiveTab(defaultActiveTab);
+      // Reset dates to defaults when opening Create tab
+      if (defaultActiveTab === 'create') {
+        const { todayStr, nextWeekStr } = getDefaultDates();
+        setStartDate(todayStr);
+        setEndDate(nextWeekStr);
+      }
     }
     
     prevIsOpenRef.current = isOpen;

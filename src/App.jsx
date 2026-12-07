@@ -180,7 +180,8 @@ function AppContent() {
         const randomStr = Math.random().toString(36).substr(2, 6);
         const demoId = `demo_trip_rajasthan_${timestamp}_${randomStr}`;
         
-        await dbService.saveTrip(demoId, defaultDemoTrip);
+        const demoTripData = { ...defaultDemoTrip, id: demoId, creatorUid: user.uid };
+        await dbService.saveTrip(demoId, demoTripData);
         
         // Add ONLY the logged-in user as admin (no fake users)
         const adminMember = {
@@ -201,6 +202,11 @@ function AppContent() {
         for (const e of defaultDemoExpenses) {
           await dbService.saveExpense(demoId, e.id, e);
         }
+        
+        // Add to userTrips list
+        const updatedUserTrips = [...userTrips, demoTripData];
+        setUserTrips(updatedUserTrips);
+        tripsRef.current.add(demoId);
         
         setCurrentTripId(demoId);
         showToast("Demo Trip Loaded! You're the organizer.", 'success');
@@ -522,6 +528,7 @@ function AppContent() {
             members={members}
             onAddMember={handleAddMember}
             onUpdateMember={handleUpdateMember}
+            currentUser={user}
           />
         )}
 

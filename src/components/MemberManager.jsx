@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
-import { Users, UserPlus, Shield, UserCheck, Calendar, Clock, Edit2, Trash2, CheckCircle2, AlertCircle } from 'lucide-react';
+import { Users, UserPlus, Shield, UserCheck, Calendar, Clock, Edit2, Trash2, CheckCircle2, AlertCircle, UserMinus } from 'lucide-react';
+import { useToast } from '../context/ToastContext';
 
-export default function MemberManager({ trip, members, onAddMember, onUpdateMember }) {
+export default function MemberManager({ trip, members, onAddMember, onUpdateMember, currentUser }) {
+  const { showToast } = useToast();
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -11,6 +13,10 @@ export default function MemberManager({ trip, members, onAddMember, onUpdateMemb
   // Interval editor modal
   const [editingMember, setEditingMember] = useState(null);
   const [intervals, setIntervals] = useState([]);
+
+  // Check if current user is admin (role === 'admin' or trip creator)
+  const currentUserMember = currentUser ? members.find(m => m.uid === currentUser.uid) : null;
+  const isCurrentAdmin = currentUserMember?.role === 'admin' || trip?.creatorUid === currentUser?.uid;
 
   const handleAddMemberSubmit = async (e) => {
     e.preventDefault();
@@ -70,8 +76,32 @@ export default function MemberManager({ trip, members, onAddMember, onUpdateMemb
   };
 
   const toggleRole = async (member) => {
+    // Check if current user is admin
+    if (!isCurrentAdmin) {
+      showToast("Only admins can change member roles.", 'error');
+      return;
+    }
+
     const newRole = member.role === 'admin' ? 'member' : 'admin';
+    
+    // If demoting an admin to member, check there's at least 1 admin left
+    if (member.role === 'admin' && newRole === 'member') {
+      const adminCount = members.filter(m => m.role === 'admin').length;
+      
+      if (adminCount <= 1) {
+        showToast("There must be at least 1 admin for each trip.", 'error');
+        return;
+      }
+      
+      // If the member being demoted is the current user themselves
+      if (currentUser && member.uid === currentUser.uid) {
+        showToast("You cannot demote yourself as the last admin.", 'error');
+        return;
+      }
+    }
+    
     await onUpdateMember(member.id, { role: newRole });
+    showToast(`Role changed to ${newRole}`, 'success');
   };
 
   return (
