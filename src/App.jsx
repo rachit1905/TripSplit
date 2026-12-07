@@ -29,45 +29,96 @@ function AppContent() {
   const [dataLoaded, setDataLoaded] = useState(false);
   const [showUnverifiedBanner, setShowUnverifiedBanner] = useState(false);
   
-  // Track created trips to show in user's trip list
+  // Track created and joined trips to show in user's trip list
   const [userTrips, setUserTrips] = useState([]);
   const tripsRef = useRef(new Set());
+  const memberTripIdsRef = useRef(new Set());
+  const currentTripIdRef = useRef(currentTripId);
+  currentTripIdRef.current = currentTripId;
 
   const { showToast } = useToast();
   const { requestConfirm } = useConfirm();
 
   const isUserVerified = user?.emailVerified || user?.providerData?.some(p => p.providerId === 'google.com');
 
+  const isTripForUser = useCallback((tripDoc, uid) => {
+    if (!tripDoc || !uid) return false;
+    return (
+      tripDoc.creatorUid === uid ||
+      (Array.isArray(tripDoc.memberUids) && tripDoc.memberUids.includes(uid)) ||
+      (Array.isArray(tripDoc.members) && tripDoc.members.some(m => m.uid === uid)) ||
+      memberTripIdsRef.current.has(tripDoc.id)
+    );
+  }, []);
+
   // Init trips list for authenticated users
   useEffect(() => {
-    if (user) {
-      const initializeUserTrips = async () => {
-        const docs = await dbService.getAllTrips();
-        const myTrips = docs.filter(t => t.creatorUid === user.uid || t.members?.some(m => m.uid === user.uid));
-        setUserTrips(myTrips);
-        myTrips.forEach(t => tripsRef.current.add(t.id));
-        if (myTrips.length > 0 && !currentTripId) {
-          setCurrentTripId(myTrips[0].id);
-        }
-      };
-      initializeUserTrips();
-    }
-  }, [user, currentTripId]);
+    if (!user) return;
+    let active = true;
 
-  // Watch for deleted trips
+    const initializeUserTrips = async () => {
+      const docs = await dbService.getAllTrips();
+      const directTrips = [];
+      const uncheckedTrips = [];
+
+      for (const tripDoc of docs) {
+        if (isTripForUser(tripDoc, user.uid)) {
+          directTrips.push(tripDoc);
+        } else {
+          uncheckedTrips.push(tripDoc);
+        }
+      }
+
+      // Fallback for legacy joined trips whose membership only exists in the members subcollection
+      const subcollectionMatches = await Promise.all(
+        uncheckedTrips.map(async (tripDoc) => {
+          try {
+            const tripMembers = await dbService.getMembers(tripDoc.id);
+            if (tripMembers.some(m => m.uid === user.uid)) {
+              memberTripIdsRef.current.add(tripDoc.id);
+              dbService.addMemberUidToTrip(tripDoc.id, user.uid).catch(() => {});
+              const existingUids = Array.isArray(tripDoc.memberUids) ? tripDoc.memberUids : [];
+              return existingUids.includes(user.uid)
+                ? tripDoc
+                : { ...tripDoc, memberUids: [...existingUids, user.uid] };
+            }
+          } catch (err) {
+            console.warn('Failed to inspect trip members:', err);
+          }
+          return null;
+        })
+      );
+
+      if (!active) return;
+
+      const myTrips = [...directTrips, ...subcollectionMatches.filter(Boolean)];
+      setUserTrips(myTrips);
+      tripsRef.current = new Set(docs.map(t => t.id));
+      if (myTrips.length > 0 && !currentTripIdRef.current) {
+        setCurrentTripId(myTrips[0].id);
+      }
+    };
+
+    initializeUserTrips();
+    return () => {
+      active = false;
+    };
+  }, [user, isTripForUser]);
+
+  // Watch for trip updates and deleted trips
   useEffect(() => {
+    if (!user) return;
+
     const unsubscribe = dbService.onDocumentChange('trips', (trips) => {
-      if (!user) return;
-      
-      const deletedIds = [...tripsRef.current];
+      const previousIds = [...tripsRef.current];
       const currentIds = trips.map(t => t.id);
-      const deletedTripIds = deletedIds.filter(id => !currentIds.includes(id));
-      
-      const myTrips = trips.filter(t => t.creatorUid === user.uid || t.members?.some(m => m.uid === user.uid));
+      const deletedTripIds = previousIds.filter(id => !currentIds.includes(id));
+
+      const myTrips = trips.filter(t => isTripForUser(t, user.uid));
       setUserTrips(myTrips);
       tripsRef.current = new Set(currentIds);
 
-      if (deletedTripIds.includes(currentTripId)) {
+      if (deletedTripIds.includes(currentTripIdRef.current)) {
         if (myTrips.length > 0) {
           setCurrentTripId(myTrips[0].id);
         } else {
@@ -76,7 +127,7 @@ function AppContent() {
       }
     });
     return () => unsubscribe();
-  }, [user, currentTripId]);
+  }, [user, isTripForUser]);
 
   // Auth state listener
   useEffect(() => {
@@ -91,6 +142,9 @@ function AppContent() {
         setStops([]);
         setExpenses([]);
         setMembers([]);
+        setUserTrips([]);
+        tripsRef.current.clear();
+        memberTripIdsRef.current.clear();
         setDataLoaded(false);
       }
     });
@@ -185,7 +239,7 @@ function AppContent() {
         const randomStr = Math.random().toString(36).substr(2, 6);
         const demoId = `demo_trip_rajasthan_${timestamp}_${randomStr}`;
         
-        const demoTripData = { ...defaultDemoTrip, id: demoId, creatorUid: user.uid };
+        const demoTripData = { ...defaultDemoTrip, id: demoId, creatorUid: user.uid, memberUids: [user.uid] };
         await dbService.saveTrip(demoId, demoTripData);
         
         // Add ONLY the logged-in user as admin (no fake users)
@@ -208,10 +262,12 @@ function AppContent() {
           await dbService.saveExpense(demoId, e.id, e);
         }
         
-        // Add to userTrips list
-        const updatedUserTrips = [...userTrips, demoTripData];
-        setUserTrips(updatedUserTrips);
-        tripsRef.current.add(demoId);
+        // Add to userTrips list (use functional update to avoid stale closure)
+        memberTripIdsRef.current.add(demoId);
+        setUserTrips(prev => {
+          tripsRef.current.add(demoId);
+          return prev.some(t => t.id === demoId) ? prev : [...prev, demoTripData];
+        });
         
         setCurrentTripId(demoId);
         showToast("Demo Trip Loaded! You're the organizer.", 'success');
@@ -262,40 +318,56 @@ function AppContent() {
       return;
     }
     
+    const normalizedCode = code.trim().toUpperCase();
     const allTrips = await dbService.getAllTrips();
-    const targetTrip = allTrips.find(t => t.joinCode?.toUpperCase() === code.trim());
+    const targetTrip = allTrips.find(t => t.joinCode?.trim().toUpperCase() === normalizedCode);
     
     if (!targetTrip) {
       showToast(`Trip with code '${code}' not found!`, 'error');
       return;
     }
 
-    const memberData = {
-      name: user.displayName || user.email?.split('@')[0] || 'Traveler',
-      email: user.email,
-      uid: user.uid,
-      role: 'member',
-      avatarColor: user.photoURL || '#2563eb',
-      intervals: [
-        {
-          intervalId: 'int_' + Math.random().toString(36).substr(2, 6),
-          joinedAt: new Date().toISOString(),
-          leftAt: null
-        }
-      ]
-    };
+    const existingMembers = await dbService.getMembers(targetTrip.id);
+    const alreadyMember = existingMembers.some(m => m.uid === user.uid);
 
-    await dbService.addMember(targetTrip.id, memberData);
-    showToast(`Successfully joined ${targetTrip.name}!`, 'success');
-    
-    // Add to userTrips list if not already there
-    if (!userTrips.some(t => t.id === targetTrip.id)) {
-      const updatedUserTrips = [...userTrips, targetTrip];
-      setUserTrips(updatedUserTrips);
-      tripsRef.current.add(targetTrip.id);
+    if (!alreadyMember) {
+      const memberData = {
+        name: user.displayName || user.email?.split('@')[0] || 'Traveler',
+        email: user.email,
+        uid: user.uid,
+        role: 'member',
+        avatarColor: user.photoURL || '#2563eb',
+        intervals: [
+          {
+            intervalId: 'int_' + Math.random().toString(36).substr(2, 6),
+            joinedAt: new Date().toISOString(),
+            leftAt: null
+          }
+        ]
+      };
+
+      await dbService.addMember(targetTrip.id, memberData);
+      showToast(`Successfully joined ${targetTrip.name}!`, 'success');
+    } else {
+      await dbService.addMemberUidToTrip(targetTrip.id, user.uid).catch(() => {});
+      showToast(`You are already a member of ${targetTrip.name}.`, 'info');
     }
+
+    memberTripIdsRef.current.add(targetTrip.id);
+    const existingUids = Array.isArray(targetTrip.memberUids) ? targetTrip.memberUids : [];
+    const updatedTrip = existingUids.includes(user.uid)
+      ? targetTrip
+      : { ...targetTrip, memberUids: [...existingUids, user.uid] };
+
+    // Add to userTrips list if not already there (use functional update to avoid stale closure)
+    setUserTrips(prev => {
+      tripsRef.current.add(updatedTrip.id);
+      return prev.some(t => t.id === updatedTrip.id)
+        ? prev.map(t => (t.id === updatedTrip.id ? updatedTrip : t))
+        : [...prev, updatedTrip];
+    });
     
-    setCurrentTripId(targetTrip.id);
+    setCurrentTripId(updatedTrip.id);
   };
 
   const handleCreateNewTrip = async (newTripData) => {
@@ -314,6 +386,7 @@ function AppContent() {
       id: newId, 
       joinCode: code, 
       creatorUid: user.uid,
+      memberUids: [user.uid],
       status: 'active',
       createdAt: new Date().toISOString()
     };
@@ -332,12 +405,15 @@ function AppContent() {
     };
     await dbService.addMember(newId, adminMember);
 
+    memberTripIdsRef.current.add(newId);
     setCurrentTripId(newId);
     showToast(`Created trip '${newTripData.name}'! Join Code: ${code}`, 'success');
     
-    const updatedUserTrips = [...userTrips, fullTrip];
-    setUserTrips(updatedUserTrips);
-    tripsRef.current.add(newId);
+    // Use functional update to avoid stale closure
+    setUserTrips(prev => {
+      tripsRef.current.add(newId);
+      return prev.some(t => t.id === newId) ? prev : [...prev, fullTrip];
+    });
   };
 
   const handleSignOut = async () => {
@@ -347,6 +423,9 @@ function AppContent() {
     setStops([]);
     setExpenses([]);
     setMembers([]);
+    setUserTrips([]);
+    tripsRef.current.clear();
+    memberTripIdsRef.current.clear();
     setDataLoaded(false);
   };
 
@@ -360,16 +439,19 @@ function AppContent() {
       `Delete this trip? All data will be permanently deleted.`,
       async () => {
         await dbService.deleteTrip(tripId);
-        const updatedUserTrips = userTrips.filter(t => t.id !== tripId);
-        setUserTrips(updatedUserTrips);
-        tripsRef.current.delete(tripId);
-        if (currentTripId === tripId) {
-          if (updatedUserTrips.length > 0) {
-            setCurrentTripId(updatedUserTrips[0].id);
-          } else {
-            setCurrentTripId(null);
+        memberTripIdsRef.current.delete(tripId);
+        setUserTrips(prev => {
+          const updated = prev.filter(t => t.id !== tripId);
+          tripsRef.current.delete(tripId);
+          if (currentTripIdRef.current === tripId) {
+            if (updated.length > 0) {
+              setCurrentTripId(updated[0].id);
+            } else {
+              setCurrentTripId(null);
+            }
           }
-        }
+          return updated;
+        });
       }
     );
   };

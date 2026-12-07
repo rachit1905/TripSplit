@@ -1,4 +1,4 @@
-import { db, isDemoMode, collection, doc, getDoc, getDocs, addDoc, updateDoc, deleteDoc, setDoc, onSnapshot, query, orderBy } from '../firebase/config';
+import { db, isDemoMode, collection, doc, getDoc, getDocs, addDoc, updateDoc, deleteDoc, setDoc, onSnapshot, query, orderBy, arrayUnion } from '../firebase/config';
 
 // LocalStorage persistence helpers for fallback & demo mode
 const LOCAL_STORAGE_KEY_PREFIX = 'tripsplit_app_';
@@ -90,6 +90,36 @@ export const dbService = {
   },
 
   // --- MEMBERS ---
+  async getMembers(tripId) {
+    if (isDemoMode) {
+      return getLocalData(`trip_${tripId}_members`, []);
+    }
+    const snap = await getDocs(collection(db, 'trips', tripId, 'members'));
+    return snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+  },
+
+  async addMemberUidToTrip(tripId, uid) {
+    if (!uid) return;
+    if (isDemoMode) {
+      const trips = getLocalData('trips', {});
+      if (trips[tripId]) {
+        const existingUids = Array.isArray(trips[tripId].memberUids) ? trips[tripId].memberUids : [];
+        if (!existingUids.includes(uid)) {
+          trips[tripId] = {
+            ...trips[tripId],
+            memberUids: [...existingUids, uid],
+            updatedAt: new Date().toISOString()
+          };
+          setLocalData('trips', trips);
+        }
+      }
+      return;
+    }
+    await setDoc(doc(db, 'trips', tripId), {
+      memberUids: arrayUnion(uid)
+    }, { merge: true });
+  },
+
   subscribeMembers(tripId, callback) {
     if (isDemoMode) {
       const members = getLocalData(`trip_${tripId}_members`, []);
@@ -113,9 +143,15 @@ export const dbService = {
       const newMember = { id: 'mem_' + Math.random().toString(36).substr(2, 9), ...memberData };
       members.push(newMember);
       setLocalData(`trip_${tripId}_members`, members);
+      if (memberData.uid) {
+        await this.addMemberUidToTrip(tripId, memberData.uid);
+      }
       return newMember.id;
     }
     const docRef = await addDoc(collection(db, 'trips', tripId, 'members'), memberData);
+    if (memberData.uid) {
+      await this.addMemberUidToTrip(tripId, memberData.uid);
+    }
     return docRef.id;
   },
 

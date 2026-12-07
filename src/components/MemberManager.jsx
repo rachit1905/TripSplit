@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { Users, UserPlus, Shield, UserCheck, Calendar, Clock, Edit2, Trash2, CheckCircle2, AlertCircle, UserMinus, Share2, Copy, Check } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
 
@@ -10,6 +10,10 @@ export default function MemberManager({ trip, members, onAddMember, onUpdateMemb
   const [role, setRole] = useState('member');
   const [joinedAt, setJoinedAt] = useState(trip?.startDate ? `${trip.startDate}T08:00` : '2026-03-01T08:00');
   const [copiedJoinCode, setCopiedJoinCode] = useState(false);
+  const [isAddingMember, setIsAddingMember] = useState(false);
+  const [isSavingIntervals, setIsSavingIntervals] = useState(false);
+  const addingMemberRef = useRef(false);
+  const savingIntervalsRef = useRef(false);
 
   // Interval editor modal
   const [editingMember, setEditingMember] = useState(null);
@@ -28,6 +32,7 @@ export default function MemberManager({ trip, members, onAddMember, onUpdateMemb
 
   const handleAddMemberSubmit = async (e) => {
     e.preventDefault();
+    if (addingMemberRef.current) return;
     if (!name.trim()) return;
 
     const newMemberData = {
@@ -44,10 +49,17 @@ export default function MemberManager({ trip, members, onAddMember, onUpdateMemb
       ]
     };
 
-    await onAddMember(newMemberData);
-    setName('');
-    setEmail('');
-    setIsAddModalOpen(false);
+    addingMemberRef.current = true;
+    setIsAddingMember(true);
+    try {
+      await onAddMember(newMemberData);
+      setName('');
+      setEmail('');
+      setIsAddModalOpen(false);
+    } finally {
+      addingMemberRef.current = false;
+      setIsAddingMember(false);
+    }
   };
 
   const openIntervalModal = (member) => {
@@ -78,9 +90,17 @@ export default function MemberManager({ trip, members, onAddMember, onUpdateMemb
   };
 
   const saveIntervals = async () => {
+    if (savingIntervalsRef.current) return;
     if (!editingMember) return;
-    await onUpdateMember(editingMember.id, { intervals });
-    setEditingMember(null);
+    savingIntervalsRef.current = true;
+    setIsSavingIntervals(true);
+    try {
+      await onUpdateMember(editingMember.id, { intervals });
+      setEditingMember(null);
+    } finally {
+      savingIntervalsRef.current = false;
+      setIsSavingIntervals(false);
+    }
   };
 
   const toggleRole = async (member) => {
@@ -312,16 +332,18 @@ export default function MemberManager({ trip, members, onAddMember, onUpdateMemb
               <div className="flex justify-end space-x-3 pt-4 border-t border-gray-100">
                 <button
                   type="button"
+                  disabled={isAddingMember}
                   onClick={() => setIsAddModalOpen(false)}
-                  className="px-4 py-2 text-gray-700 hover:bg-gray-100 rounded-xl text-sm font-medium"
+                  className="px-4 py-2 text-gray-700 hover:bg-gray-100 rounded-xl text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-semibold shadow-md"
+                  disabled={isAddingMember}
+                  className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-semibold shadow-md disabled:opacity-60 disabled:cursor-not-allowed"
                 >
-                  Add Member
+                  {isAddingMember ? 'Adding...' : 'Add Member'}
                 </button>
               </div>
             </form>
@@ -402,17 +424,19 @@ export default function MemberManager({ trip, members, onAddMember, onUpdateMemb
             <div className="flex justify-end space-x-3 pt-4 border-t border-gray-100 mt-4">
               <button
                 type="button"
+                disabled={isSavingIntervals}
                 onClick={() => setEditingMember(null)}
-                className="px-4 py-2 text-gray-700 hover:bg-gray-100 rounded-xl text-sm font-medium"
+                className="px-4 py-2 text-gray-700 hover:bg-gray-100 rounded-xl text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 Cancel
               </button>
               <button
                 type="button"
+                disabled={isSavingIntervals}
                 onClick={saveIntervals}
-                className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-semibold shadow-md"
+                className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-semibold shadow-md disabled:opacity-60 disabled:cursor-not-allowed"
               >
-                Save Intervals
+                {isSavingIntervals ? 'Saving...' : 'Save Intervals'}
               </button>
             </div>
           </div>

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Receipt, Plus, Filter, Tag, Calendar, User, DollarSign, CheckSquare, Square, AlertCircle, Edit3, Trash2, ShieldAlert, Share2, Copy, Check } from 'lucide-react';
 import { isMemberPresentAt } from '../utils/presence';
 import { calculateSplits } from '../utils/settlement';
@@ -19,6 +19,8 @@ export default function ExpenseTracker({ trip, members, expenses, onSaveExpense,
   const [editingExpense, setEditingExpense] = useState(null);
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState('all');
   const [copiedJoinCode, setCopiedJoinCode] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const submittingRef = useRef(false);
 
   const copyJoinCode = () => {
     if (!trip?.joinCode) return;
@@ -101,6 +103,7 @@ export default function ExpenseTracker({ trip, members, expenses, onSaveExpense,
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (submittingRef.current) return;
     if (!title.trim() || !totalAmount || selectedParticipantIds.length === 0) return;
 
     const numAmount = parseFloat(totalAmount);
@@ -130,8 +133,15 @@ export default function ExpenseTracker({ trip, members, expenses, onSaveExpense,
       isFixedCost
     };
 
-    await onSaveExpense(editingExpense?.id, expenseData);
-    setIsModalOpen(false);
+    submittingRef.current = true;
+    setIsSubmitting(true);
+    try {
+      await onSaveExpense(editingExpense?.id, expenseData);
+      setIsModalOpen(false);
+    } finally {
+      submittingRef.current = false;
+      setIsSubmitting(false);
+    }
   };
 
   const filteredExpenses = expenses.filter(exp => {
@@ -503,16 +513,20 @@ export default function ExpenseTracker({ trip, members, expenses, onSaveExpense,
               <div className="flex justify-end space-x-3 pt-4 border-t border-gray-100">
                 <button
                   type="button"
+                  disabled={isSubmitting}
                   onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 text-gray-700 hover:bg-gray-100 rounded-xl text-sm font-medium transition-colors"
+                  className="px-4 py-2 text-gray-700 hover:bg-gray-100 rounded-xl text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-semibold shadow-md transition-colors"
+                  disabled={isSubmitting}
+                  className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-semibold shadow-md transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
                 >
-                  {editingExpense ? 'Save Changes' : 'Record Expense'}
+                  {isSubmitting
+                    ? (editingExpense ? 'Saving...' : 'Recording...')
+                    : (editingExpense ? 'Save Changes' : 'Record Expense')}
                 </button>
               </div>
             </form>

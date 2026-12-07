@@ -40,6 +40,8 @@ export default function JoinTripModal({
 
   const prevIsOpenRef = useRef(isOpen);
   const prevDefaultTabRef = useRef(defaultActiveTab);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const submittingRef = useRef(false);
 
   const isUserVerified = user?.emailVerified || user?.providerData?.some(p => p.providerId === 'google.com');
   const isGoogleUser = user?.providerData?.some(p => p.providerId === 'google.com');
@@ -67,6 +69,7 @@ export default function JoinTripModal({
 
   const handleJoinSubmit = async (e) => {
     e.preventDefault();
+    if (submittingRef.current) return;
     if (!user) {
       showToast("Please sign in to join a trip!", 'warning');
       return;
@@ -77,12 +80,20 @@ export default function JoinTripModal({
     }
     if (!joinCode.trim()) return;
 
-    await onJoinTripWithCode(joinCode.toUpperCase());
-    onClose();
+    submittingRef.current = true;
+    setIsSubmitting(true);
+    try {
+      await onJoinTripWithCode(joinCode.toUpperCase());
+      onClose();
+    } finally {
+      submittingRef.current = false;
+      setIsSubmitting(false);
+    }
   };
 
   const handleCreateSubmit = async (e) => {
     e.preventDefault();
+    if (submittingRef.current) return;
     if (!user) {
       showToast("Please sign in to create a trip!", 'warning');
       return;
@@ -101,15 +112,22 @@ export default function JoinTripModal({
       return;
     }
 
-    await onCreateNewTrip({
-      name: tripName,
-      origin,
-      destination,
-      startDate,
-      endDate,
-      baseCurrency
-    });
-    onClose();
+    submittingRef.current = true;
+    setIsSubmitting(true);
+    try {
+      await onCreateNewTrip({
+        name: tripName,
+        origin,
+        destination,
+        startDate,
+        endDate,
+        baseCurrency
+      });
+      onClose();
+    } finally {
+      submittingRef.current = false;
+      setIsSubmitting(false);
+    }
   };
 
   // Render verification status banner
@@ -202,12 +220,12 @@ export default function JoinTripModal({
 
             <button
               type="submit"
-              disabled={!user || !isUserVerified}
+              disabled={!user || !isUserVerified || isSubmitting}
               className={`w-full py-4 rounded-xl font-bold shadow-lg transition-all flex items-center justify-center space-x-2 text-sm ${
-                user && isUserVerified ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-blue-200' : 'bg-gray-200 text-gray-400 cursor-not-allowed'
+                user && isUserVerified && !isSubmitting ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-blue-200' : 'bg-gray-200 text-gray-400 cursor-not-allowed'
               }`}
             >
-              <span>Join Group Trip</span>
+              <span>{isSubmitting ? 'Joining...' : 'Join Group Trip'}</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
@@ -278,12 +296,12 @@ export default function JoinTripModal({
 
             <button
               type="submit"
-              disabled={!user || !isUserVerified}
+              disabled={!user || !isUserVerified || isSubmitting}
               className={`w-full py-3 rounded-xl font-bold shadow-md transition-colors text-sm flex items-center justify-center space-x-2 ${
-                user && isUserVerified ? 'bg-indigo-600 hover:bg-indigo-700 text-white' : 'bg-gray-200 text-gray-400 cursor-not-allowed'
+                user && isUserVerified && !isSubmitting ? 'bg-indigo-600 hover:bg-indigo-700 text-white' : 'bg-gray-200 text-gray-400 cursor-not-allowed'
               }`}
             >
-              <span>Create New Trip</span>
+              <span>{isSubmitting ? 'Creating...' : 'Create New Trip'}</span>
               <Compass className="w-4 h-4" />
             </button>
             

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { MapPin, Plus, Train, Bus, Plane, Car, Bike, Footprints, Calendar, Clock, Edit3, Trash2, ArrowDown, Sparkles, AlertCircle, Share2, Copy, Check } from 'lucide-react';
 
 const TRAVEL_MODES = [
@@ -14,6 +14,8 @@ export default function RouteManager({ trip, stops, onSaveStop, onDeleteStop, on
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingStop, setEditingStop] = useState(null);
   const [copiedJoinCode, setCopiedJoinCode] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const submittingRef = useRef(false);
 
   // Form state
   const [name, setName] = useState('');
@@ -54,6 +56,7 @@ export default function RouteManager({ trip, stops, onSaveStop, onDeleteStop, on
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (submittingRef.current) return;
     if (!name.trim()) return;
 
     const stopData = {
@@ -66,8 +69,15 @@ export default function RouteManager({ trip, stops, onSaveStop, onDeleteStop, on
       order: editingStop ? editingStop.order : stops.length
     };
 
-    await onSaveStop(editingStop?.id, stopData);
-    setIsModalOpen(false);
+    submittingRef.current = true;
+    setIsSubmitting(true);
+    try {
+      await onSaveStop(editingStop?.id, stopData);
+      setIsModalOpen(false);
+    } finally {
+      submittingRef.current = false;
+      setIsSubmitting(false);
+    }
   };
 
   const moveStop = async (index, direction) => {
@@ -322,16 +332,20 @@ export default function RouteManager({ trip, stops, onSaveStop, onDeleteStop, on
               <div className="flex justify-end space-x-3 pt-4 border-t border-gray-100">
                 <button
                   type="button"
+                  disabled={isSubmitting}
                   onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 text-gray-700 hover:bg-gray-100 rounded-xl text-sm font-medium transition-colors"
+                  className="px-4 py-2 text-gray-700 hover:bg-gray-100 rounded-xl text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-semibold shadow-md transition-colors"
+                  disabled={isSubmitting}
+                  className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-semibold shadow-md transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
                 >
-                  {editingStop ? 'Save Changes' : 'Add Stop'}
+                  {isSubmitting
+                    ? (editingStop ? 'Saving...' : 'Adding...')
+                    : (editingStop ? 'Save Changes' : 'Add Stop')}
                 </button>
               </div>
             </form>
