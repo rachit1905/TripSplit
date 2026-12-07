@@ -1,29 +1,39 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Users, Key, LogIn, UserPlus, Compass, ArrowRight, X, Trash2, FolderOpen } from 'lucide-react';
 import { auth, createUserWithEmailAndPassword, signInWithEmailAndPassword, updateProfile } from '../firebase/config';
 
-export default function JoinTripModal({ isOpen, onClose, onJoinTripWithCode, onCreateNewTrip, userTrips = [], onLoadTrip, onDeleteTrip }) {
-  const [activeTab, setActiveTab] = useState('join'); // 'join' | 'create' | 'auth' | 'my-trips'
-
-  // Join Code Form
+export default function JoinTripModal({ 
+  isOpen, 
+  onClose, 
+  onJoinTripWithCode, 
+  onCreateNewTrip, 
+  userTrips = [], 
+  onLoadTrip, 
+  onDeleteTrip,
+  defaultActiveTab = 'join'
+}) {
+  const [activeTab, setActiveTab] = useState(defaultActiveTab);
   const [joinCode, setJoinCode] = useState('');
   const [joinName, setJoinName] = useState('');
   const [joinEmail, setJoinEmail] = useState('');
-
-  // Create Trip Form
   const [tripName, setTripName] = useState('');
   const [origin, setOrigin] = useState('');
   const [destination, setDestination] = useState('');
   const [startDate, setStartDate] = useState('2026-03-01');
   const [endDate, setEndDate] = useState('2026-03-06');
   const [baseCurrency, setBaseCurrency] = useState('₹');
-
-  // Firebase Auth Form
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
   const [authName, setAuthName] = useState('');
   const [isSignUp, setIsSignUp] = useState(true);
   const [authError, setAuthError] = useState('');
+
+  // Sync with defaultActiveTab when modal opens
+  useEffect(() => {
+    if (isOpen) {
+      setActiveTab(defaultActiveTab);
+    }
+  }, [isOpen, defaultActiveTab]);
 
   if (!isOpen) return null;
 
@@ -215,7 +225,7 @@ export default function JoinTripModal({ isOpen, onClose, onJoinTripWithCode, onC
           </form>
         )}
 
-        {/* Tab 4: My Trips */}
+        {/* Tab 3: My Trips */}
         {activeTab === 'my-trips' && (
           <div className="space-y-3 max-h-80 overflow-y-auto pr-1">
             <h3 className="text-xs font-semibold text-gray-700 uppercase mb-2">Saved Trips</h3>
@@ -229,14 +239,14 @@ export default function JoinTripModal({ isOpen, onClose, onJoinTripWithCode, onC
                 <div key={trip.id} className="p-3 border border-gray-100 bg-gray-50 rounded-xl flex items-center justify-between group hover:border-blue-200 transition-colors">
                   <button 
                     onClick={() => { onLoadTrip(trip.id); onClose(); }}
-                    className="flex-1 text-left"
+                    className="flex-1 text-left min-w-0"
                   >
                     <div className="font-bold text-gray-900 text-sm truncate">{trip.name}</div>
-                    <div className="text-[10px] text-gray-500">{trip.origin} → {trip.destination}</div>
+                    <div className="text-[10px] text-gray-500 truncate">{trip.origin} → {trip.destination}</div>
                   </button>
                   <button 
-                    onClick={() => onDeleteTrip(trip.id)}
-                    className="p-2 text-gray-400 hover:text-red-600 opacity-0 group-hover:opacity-100 transition-opacity"
+                    onClick={(e) => { e.stopPropagation(); onDeleteTrip(trip.id); }}
+                    className="p-1.5 text-gray-400 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-all"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -246,7 +256,7 @@ export default function JoinTripModal({ isOpen, onClose, onJoinTripWithCode, onC
           </div>
         )}
 
-        {/* Tab 3: Account */}
+        {/* Tab 4: Account */}
         {activeTab === 'auth' && (
           <form onSubmit={handleAuthSubmit} className="space-y-4">
             {authError && (
