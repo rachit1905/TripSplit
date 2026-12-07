@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
-import { Users, Key, LogIn, UserPlus, Compass, ArrowRight, X } from 'lucide-react';
+import { Users, Key, LogIn, UserPlus, Compass, ArrowRight, X, Trash2, FolderOpen } from 'lucide-react';
 import { auth, createUserWithEmailAndPassword, signInWithEmailAndPassword, updateProfile } from '../firebase/config';
 
-export default function JoinTripModal({ isOpen, onClose, onJoinTripWithCode, onCreateNewTrip }) {
-  const [activeTab, setActiveTab] = useState('join'); // 'join' | 'create' | 'auth'
+export default function JoinTripModal({ isOpen, onClose, onJoinTripWithCode, onCreateNewTrip, userTrips = [], onLoadTrip, onDeleteTrip }) {
+  const [activeTab, setActiveTab] = useState('join'); // 'join' | 'create' | 'auth' | 'my-trips'
 
   // Join Code Form
   const [joinCode, setJoinCode] = useState('');
@@ -93,7 +93,7 @@ export default function JoinTripModal({ isOpen, onClose, onJoinTripWithCode, onC
         </button>
 
         {/* Tab Headers */}
-        <div className="flex border-b border-gray-100 mb-6 font-semibold text-sm">
+        <div className="flex border-b border-gray-100 mb-6 font-semibold text-[10px] sm:text-xs">
           <button
             onClick={() => setActiveTab('join')}
             className={`flex-1 py-3 border-b-2 text-center transition-colors ${
@@ -111,12 +111,20 @@ export default function JoinTripModal({ isOpen, onClose, onJoinTripWithCode, onC
             Create Trip
           </button>
           <button
+            onClick={() => setActiveTab('my-trips')}
+            className={`flex-1 py-3 border-b-2 text-center transition-colors ${
+              activeTab === 'my-trips' ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-800'
+            }`}
+          >
+            My Trips
+          </button>
+          <button
             onClick={() => setActiveTab('auth')}
             className={`flex-1 py-3 border-b-2 text-center transition-colors ${
               activeTab === 'auth' ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-800'
             }`}
           >
-            User Account
+            Account
           </button>
         </div>
 
@@ -143,17 +151,6 @@ export default function JoinTripModal({ isOpen, onClose, onJoinTripWithCode, onC
                 value={joinName}
                 onChange={(e) => setJoinName(e.target.value)}
                 placeholder="e.g. Neha Sharma"
-                className="w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none text-sm"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Email (Optional)</label>
-              <input
-                type="email"
-                value={joinEmail}
-                onChange={(e) => setJoinEmail(e.target.value)}
-                placeholder="neha@example.com"
                 className="w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none text-sm"
               />
             </div>
@@ -208,31 +205,6 @@ export default function JoinTripModal({ isOpen, onClose, onJoinTripWithCode, onC
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Start Date</label>
-                <input
-                  type="date"
-                  value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs"
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Base Currency</label>
-                <select
-                  value={baseCurrency}
-                  onChange={(e) => setBaseCurrency(e.target.value)}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-xl text-xs bg-white font-bold"
-                >
-                  <option value="₹">₹ INR</option>
-                  <option value="$">$ USD</option>
-                  <option value="€">€ EUR</option>
-                  <option value="£">£ GBP</option>
-                </select>
-              </div>
-            </div>
-
             <button
               type="submit"
               className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl shadow-md transition-colors text-sm flex items-center justify-center space-x-2"
@@ -243,13 +215,40 @@ export default function JoinTripModal({ isOpen, onClose, onJoinTripWithCode, onC
           </form>
         )}
 
-        {/* Tab 3: Firebase Auth Signup / Login */}
+        {/* Tab 4: My Trips */}
+        {activeTab === 'my-trips' && (
+          <div className="space-y-3 max-h-80 overflow-y-auto pr-1">
+            <h3 className="text-xs font-semibold text-gray-700 uppercase mb-2">Saved Trips</h3>
+            {userTrips.length === 0 ? (
+              <div className="text-center py-10">
+                <FolderOpen className="w-10 h-10 text-gray-200 mx-auto mb-2" />
+                <p className="text-sm text-gray-500">No trips created yet.</p>
+              </div>
+            ) : (
+              userTrips.map(trip => (
+                <div key={trip.id} className="p-3 border border-gray-100 bg-gray-50 rounded-xl flex items-center justify-between group hover:border-blue-200 transition-colors">
+                  <button 
+                    onClick={() => { onLoadTrip(trip.id); onClose(); }}
+                    className="flex-1 text-left"
+                  >
+                    <div className="font-bold text-gray-900 text-sm truncate">{trip.name}</div>
+                    <div className="text-[10px] text-gray-500">{trip.origin} → {trip.destination}</div>
+                  </button>
+                  <button 
+                    onClick={() => onDeleteTrip(trip.id)}
+                    className="p-2 text-gray-400 hover:text-red-600 opacity-0 group-hover:opacity-100 transition-opacity"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
+        {/* Tab 3: Account */}
         {activeTab === 'auth' && (
           <form onSubmit={handleAuthSubmit} className="space-y-4">
-            <h3 className="text-sm font-bold text-gray-800 mb-2">
-              Firebase Auth Login / Signup
-            </h3>
-
             {authError && (
               <div className="p-3 bg-red-50 text-red-700 rounded-xl text-xs font-semibold border border-red-200">
                 {authError}

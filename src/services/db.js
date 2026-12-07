@@ -37,6 +37,15 @@ export const dbService = {
     return snap.exists() ? { id: snap.id, ...snap.data() } : null;
   },
 
+  async getAllTrips() {
+    if (isDemoMode) {
+      const tripsObj = getLocalData('trips', {});
+      return Object.entries(tripsObj).map(([id, data]) => ({ id, ...data }));
+    }
+    const snap = await getDocs(collection(db, 'trips'));
+    return snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+  },
+
   async saveTrip(tripId, tripData) {
     if (isDemoMode) {
       const trips = getLocalData('trips', {});
@@ -48,13 +57,43 @@ export const dbService = {
     return tripId;
   },
 
+  async deleteTrip(tripId) {
+    if (isDemoMode) {
+      const trips = getLocalData('trips', {});
+      delete trips[tripId];
+      setLocalData('trips', trips);
+      // Clean up sub-data
+      localStorage.removeItem(LOCAL_STORAGE_KEY_PREFIX + `trip_${tripId}_members`);
+      localStorage.removeItem(LOCAL_STORAGE_KEY_PREFIX + `trip_${tripId}_stops`);
+      localStorage.removeItem(LOCAL_STORAGE_KEY_PREFIX + `trip_${tripId}_expenses`);
+      return;
+    }
+    await deleteDoc(doc(db, 'trips', tripId));
+  },
+
+  // Listen to top-level collection changes
+  onDocumentChange(collName, callback) {
+    if (isDemoMode) {
+      const interval = setInterval(() => {
+        if (collName === 'trips') {
+          const tripsObj = getLocalData('trips', {});
+          callback(Object.entries(tripsObj).map(([id, data]) => ({ id, ...data })));
+        }
+      }, 2000);
+      return () => clearInterval(interval);
+    }
+    const q = query(collection(db, collName));
+    return onSnapshot(q, (snapshot) => {
+      const list = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      callback(list);
+    });
+  },
+
   // --- MEMBERS ---
   subscribeMembers(tripId, callback) {
     if (isDemoMode) {
-      // Simulate realtime with localStorage polling or custom event
       const members = getLocalData(`trip_${tripId}_members`, []);
       callback(members);
-      // return unsubscribe dummy
       const interval = setInterval(() => {
         const current = getLocalData(`trip_${tripId}_members`, []);
         callback(current);
@@ -134,7 +173,6 @@ export const dbService = {
     if (isDemoMode) {
       let stops = getLocalData(`trip_${tripId}_stops`, []);
       stops = stops.filter(s => s.id !== stopId);
-      // reindex
       stops.forEach((s, idx) => s.order = idx);
       setLocalData(`trip_${tripId}_stops`, stops);
       return;
@@ -148,7 +186,6 @@ export const dbService = {
       setLocalData(`trip_${tripId}_stops`, updated);
       return;
     }
-    // batch or loop update
     for (let i = 0; i < reorderedStops.length; i++) {
       const s = reorderedStops[i];
       await updateDoc(doc(db, 'trips', tripId, 'stops', s.id), { order: i });

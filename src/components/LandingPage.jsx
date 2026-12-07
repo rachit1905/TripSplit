@@ -1,7 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Compass, Users, MapPin, Receipt, BarChart3, Shield, ArrowRight, Sparkles, CheckCircle2, DollarSign } from 'lucide-react';
 
-export default function LandingPage({ onSignIn }) {
+export default function LandingPage({ onSignIn, onLoadDemo }) {
   const features = [
     {
       icon: MapPin,
@@ -71,11 +71,11 @@ export default function LandingPage({ onSignIn }) {
                 <span>Get Started — Sign In / Join Trip</span>
               </button>
               <button
-                onClick={() => document.getElementById('features')?.scrollIntoView({ behavior: 'smooth' })}
-                className="flex items-center justify-center space-x-2 bg-white/10 hover:bg-white/20 text-white px-8 py-4 rounded-xl font-bold text-lg transition-all duration-200 border border-white/20 backdrop-blur-sm"
+                onClick={onLoadDemo}
+                className="flex items-center justify-center space-x-2 bg-amber-400 hover:bg-amber-300 text-gray-900 px-8 py-4 rounded-xl font-bold text-lg shadow-xl transition-all duration-200"
               >
                 <Sparkles className="w-5 h-5" />
-                <span>Explore Features</span>
+                <span>Load Demo Trip (No Login)</span>
               </button>
             </div>
 
@@ -183,11 +183,11 @@ export default function LandingPage({ onSignIn }) {
               </div>
 
               <button
-                onClick={onSignIn}
+                onClick={onLoadDemo}
                 className="flex items-center justify-center space-x-2 bg-amber-400 hover:bg-amber-300 text-gray-900 px-8 py-4 rounded-xl font-bold text-lg shadow-xl transition-all"
               >
                 <Sparkles className="w-5 h-5" />
-                <span>Sign In & Load Demo Trip</span>
+                <span>Load Demo Trip Now</span>
               </button>
             </div>
           </div>

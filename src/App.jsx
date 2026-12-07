@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { auth, onAuthStateChanged, signOut } from './firebase/config';
 import Navbar from './components/Navbar';
 import RouteManager from './components/RouteManager';
@@ -7,14 +7,13 @@ import MemberManager from './components/MemberManager';
 import SettlementView from './components/SettlementView';
 import JoinTripModal from './components/JoinTripModal';
 import LandingPage from './components/LandingPage';
-
 import { dbService } from './services/db';
 import { defaultDemoTrip, defaultDemoMembers, defaultDemoStops, defaultDemoExpenses } from './utils/demoData';
 
 export default function App() {
   const [user, setUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
-  const [currentTripId, setCurrentTripId] = useState('demo_trip_rajasthan');
+  const [currentTripId, setCurrentTripId] = useState(null);
   const [trip, setTrip] = useState(null);
   const [stops, setStops] = useState([]);
   const [expenses, setExpenses] = useState([]);
@@ -22,12 +21,66 @@ export default function App() {
   const [currentTab, setCurrentTab] = useState('route');
   const [isJoinModalOpen, setIsJoinModalOpen] = useState(false);
   const [dataLoaded, setDataLoaded] = useState(false);
+  
+  // Track created trips to show in user's trip list
+  const [userTrips, setUserTrips] = useState([]);
+  const tripsRef = useRef(new Set());
+
+  // Init trips list for authenticated users
+  useEffect(() => {
+    if (user) {
+      const initializeUserTrips = async () => {
+        const docs = await dbService.getAllTrips();
+        const myTrips = docs.filter(t => t.creatorUid === user.uid);
+        setUserTrips(myTrips);
+        // Store trip IDs to detect deletions
+        myTrips.forEach(t => tripsRef.current.add(t.id));
+        if (myTrips.length > 0 && !currentTripId) {
+          setCurrentTripId(myTrips[0].id);
+        }
+      };
+      initializeUserTrips();
+    }
+  }, [user]);
+
+  // Watch for deleted trips
+  useEffect(() => {
+    const unsubscribe = dbService.onDocumentChange('trips', (trips) => {
+      const deletedIds = [...tripsRef.current];
+      const currentIds = trips.map(t => t.id);
+      const deletedTripIds = deletedIds.filter(id => !currentIds.includes(id));
+      
+      if (deletedTripIds.includes(currentTripId)) {
+        // If current trip was deleted, pick another
+        const remainingTrips = trips.filter(t => t.creatorUid === user?.uid);
+        if (remainingTrips.length > 0) {
+          setCurrentTripId(remainingTrips[0].id);
+        } else {
+          setCurrentTripId(null);
+        }
+      }
+      
+      tripsRef.current = new Set(currentIds);
+      setUserTrips(remainingTrips.filter(t => t.creatorUid === user?.uid));
+    });
+    return () => unsubscribe();
+  }, [user, currentTripId]);
 
   // Auth state listener
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
       setAuthLoading(false);
+      
+      // Reset trip state on logout
+      if (!currentUser) {
+        setCurrentTripId(null);
+        setTrip(null);
+        setStops([]);
+        setExpenses([]);
+        setMembers([]);
+        setDataLoaded(false);
+      }
     });
     return unsubscribe;
   }, []);
@@ -100,7 +153,11 @@ export default function App() {
   // Reset to sample Rajasthan Trip scenario
   const handleResetDemo = async () => {
     if (window.confirm("Load sample 'Rajasthan Trip' pre-filled scenario for quick evaluation?")) {
-      const demoId = 'demo_trip_rajasthan_' + Date.now();
+      // Generate unique demo ID to prevent overlap
+      const timestamp = Date.now();
+      const randomStr = Math.random().toString(36).substr(2, 6);
+      const demoId = `demo_trip_rajasthan_${timestamp}_${randomStr}`;
+      
       await dbService.saveTrip(demoId, defaultDemoTrip);
       for (const m of defaultDemoMembers) {
         await dbService.addMember(demoId, m);
@@ -151,23 +208,45 @@ export default function App() {
 
   // Join Code & Create Trip Modal Actions
   const handleJoinTripWithCode = async (code, memberData) => {
-    await dbService.addMember(currentTripId, memberData);
-    alert(`Successfully joined ${trip?.name || 'trip'} as ${memberData.name}!`);
+    // Find the trip by join code
+    const allTrips = await dbService.getAllTrips();
+    const targetTrip = allTrips.find(t => t.joinCode?.toUpperCase() === code.trim());
+    
+    if (!targetTrip) {
+      alert(`Trip with code '${code}' not found!`);
+      return;
+    }
+
+    await dbService.addMember(targetTrip.id, memberData);
+    alert(`Successfully joined ${targetTrip.name} as ${memberData.name}!`);
+    
+    setCurrentTripId(targetTrip.id);
+    setDataLoaded(false);
   };
 
   const handleCreateNewTrip = async (newTripData) => {
-    const newId = 'trip_' + Math.random().toString(36).substr(2, 9);
+    const timestamp = Date.now();
+    const randomStr = Math.random().toString(36).substr(2, 6);
+    const newId = `trip_${timestamp}_${randomStr}`;
     const code = 'TRIP' + Math.floor(1000 + Math.random() * 9000);
-    const fullTrip = { ...newTripData, joinCode: code, status: 'active' };
+    const fullTrip = { 
+      ...newTripData, 
+      id: newId, 
+      joinCode: code, 
+      creatorUid: user?.uid,
+      status: 'active',
+      createdAt: new Date().toISOString()
+    };
 
     await dbService.saveTrip(newId, fullTrip);
     
     // Add creator as initial admin member
     const adminMember = {
-      name: 'Trip Creator (Admin)',
-      email: 'creator@example.com',
+      name: user?.displayName || user?.email?.split('@')[0] || 'Trip Creator',
+      email: user?.email,
+      uid: user?.uid,
       role: 'admin',
-      avatarColor: '#2563eb',
+      avatarColor: user?.photoURL || '#2563eb',
       intervals: [
         { intervalId: 'int_1', joinedAt: new Date().toISOString(), leftAt: null }
       ]
@@ -175,23 +254,52 @@ export default function App() {
     await dbService.addMember(newId, adminMember);
 
     setCurrentTripId(newId);
-    setTrip(fullTrip);
-    setStops([]);
-    setExpenses([]);
-    setMembers([adminMember]);
-    setDataLoaded(true);
+    setDataLoaded(false);
     alert(`Created trip '${newTripData.name}'! Join Code: ${code}`);
+    
+    // Update user's trip list
+    const updatedUserTrips = [...userTrips, fullTrip];
+    setUserTrips(updatedUserTrips);
+    tripsRef.current.add(newId);
   };
 
   const handleSignOut = async () => {
     await signOut(auth);
     // Reset state
-    setCurrentTripId('demo_trip_rajasthan');
+    setCurrentTripId(null);
     setTrip(null);
     setStops([]);
     setExpenses([]);
     setMembers([]);
     setDataLoaded(false);
+  };
+
+  const handleLoadTrip = async (tripId) => {
+    setCurrentTripId(tripId);
+    setDataLoaded(false);
+    setIsJoinModalOpen(false);
+  };
+
+  const handleDeleteTrip = async (tripId) => {
+    if (!window.confirm(`Delete this trip? All data will be permanently deleted.`)) return;
+    await dbService.deleteTrip(tripId);
+    const updatedUserTrips = userTrips.filter(t => t.id !== tripId);
+    setUserTrips(updatedUserTrips);
+    tripsRef.current.delete(tripId);
+    if (currentTripId === tripId) {
+      const otherTrips = userTrips.filter(t => t.id !== tripId);
+      if (otherTrips.length > 0) {
+        setCurrentTripId(otherTrips[0].id);
+        setDataLoaded(false);
+      } else {
+        setCurrentTripId(null);
+      }
+    }
+  };
+
+  const handleJoinExistingTrip = (trip) => {
+    setIsJoinModalOpen(true);
+    // Don't set currentTripId yet - user needs to fill in their info first
   };
 
   // Show loading state while auth is initializing
@@ -208,7 +316,7 @@ export default function App() {
 
   // Show landing page for logged out users
   if (!user) {
-    return <LandingPage onSignIn={() => setIsJoinModalOpen(true)} />;
+    return <LandingPage onSignIn={() => setIsJoinModalOpen(true)} onLoadDemo={handleResetDemo} />;
   }
 
   return (
@@ -224,6 +332,11 @@ export default function App() {
         onOpenJoinModal={() => setIsJoinModalOpen(true)}
         user={user}
         onSignOut={handleSignOut}
+        userTrips={userTrips}
+        onHandleLoadTrip={handleLoadTrip}
+        onHandleDeleteTrip={handleDeleteTrip}
+        onHandleJoinExistingTrip={handleJoinExistingTrip}
+        activeUserTripsMode={!!currentTripId && !trip}
       />
 
       {/* Main Content Area */}
@@ -298,6 +411,10 @@ export default function App() {
         onClose={() => setIsJoinModalOpen(false)}
         onJoinTripWithCode={handleJoinTripWithCode}
         onCreateNewTrip={handleCreateNewTrip}
+        userTrips={userTrips}
+        onLoadTrip={handleLoadTrip}
+        onDeleteTrip={handleDeleteTrip}
+        onJoinExistingTrip={handleJoinExistingTrip}
       />
 
     </div>
