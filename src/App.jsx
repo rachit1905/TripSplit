@@ -1,70 +1,101 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { auth, onAuthStateChanged, signOut } from './firebase/config';
 import Navbar from './components/Navbar';
 import RouteManager from './components/RouteManager';
 import ExpenseTracker from './components/ExpenseTracker';
 import MemberManager from './components/MemberManager';
 import SettlementView from './components/SettlementView';
 import JoinTripModal from './components/JoinTripModal';
+import LandingPage from './components/LandingPage';
 
 import { dbService } from './services/db';
 import { defaultDemoTrip, defaultDemoMembers, defaultDemoStops, defaultDemoExpenses } from './utils/demoData';
 
 export default function App() {
+  const [user, setUser] = useState(null);
+  const [authLoading, setAuthLoading] = useState(true);
   const [currentTripId, setCurrentTripId] = useState('demo_trip_rajasthan');
-  const [trip, setTrip] = useState(defaultDemoTrip);
-  const [stops, setStops] = useState(defaultDemoStops);
-  const [expenses, setExpenses] = useState(defaultDemoExpenses);
-  const [members, setMembers] = useState(defaultDemoMembers);
-
-  const [currentTab, setCurrentTab] = useState('route'); // 'route' | 'expenses' | 'members' | 'settlement'
+  const [trip, setTrip] = useState(null);
+  const [stops, setStops] = useState([]);
+  const [expenses, setExpenses] = useState([]);
+  const [members, setMembers] = useState([]);
+  const [currentTab, setCurrentTab] = useState('route');
   const [isJoinModalOpen, setIsJoinModalOpen] = useState(false);
+  const [dataLoaded, setDataLoaded] = useState(false);
 
-  // Initialize demo data on first load if missing
+  // Auth state listener
   useEffect(() => {
-    const initData = async () => {
-      let existingTrip = await dbService.getTrip(currentTripId);
-      if (!existingTrip) {
-        // Save initial default Rajasthan demo scenario
-        await dbService.saveTrip(currentTripId, defaultDemoTrip);
-        for (const m of defaultDemoMembers) {
-          await dbService.addMember(currentTripId, m);
-        }
-        for (const s of defaultDemoStops) {
-          await dbService.saveStop(currentTripId, s.id, s);
-        }
-        for (const e of defaultDemoExpenses) {
-          await dbService.saveExpense(currentTripId, e.id, e);
-        }
-        existingTrip = defaultDemoTrip;
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+      setAuthLoading(false);
+    });
+    return unsubscribe;
+  }, []);
+
+  // Initialize demo data on first load if missing (only for demo trip)
+  const initializeDemoData = useCallback(async (tripId) => {
+    let existingTrip = await dbService.getTrip(tripId);
+    if (!existingTrip) {
+      // Save initial default Rajasthan demo scenario
+      await dbService.saveTrip(tripId, defaultDemoTrip);
+      for (const m of defaultDemoMembers) {
+        await dbService.addMember(tripId, m);
       }
-      setTrip(existingTrip);
-    };
+      for (const s of defaultDemoStops) {
+        await dbService.saveStop(tripId, s.id, s);
+      }
+      for (const e of defaultDemoExpenses) {
+        await dbService.saveExpense(tripId, e.id, e);
+      }
+      existingTrip = defaultDemoTrip;
+    }
+    return existingTrip;
+  }, []);
 
-    initData();
-  }, [currentTripId]);
-
-  // Realtime Subscriptions
+  // Load trip data when tripId changes or user logs in
   useEffect(() => {
     if (!currentTripId) return;
+    
+    let mounted = true;
+    
+    const loadTripData = async () => {
+      // Initialize demo data if needed
+      await initializeDemoData(currentTripId);
+      
+      // Subscribe to realtime updates
+      const unsubMembers = dbService.subscribeMembers(currentTripId, (data) => {
+        if (mounted && data && data.length > 0) setMembers(data);
+      });
 
-    const unsubMembers = dbService.subscribeMembers(currentTripId, (data) => {
-      if (data && data.length > 0) setMembers(data);
-    });
+      const unsubStops = dbService.subscribeStops(currentTripId, (data) => {
+        if (mounted && data && data.length > 0) setStops(data);
+      });
 
-    const unsubStops = dbService.subscribeStops(currentTripId, (data) => {
-      if (data && data.length > 0) setStops(data);
-    });
+      const unsubExpenses = dbService.subscribeExpenses(currentTripId, (data) => {
+        if (mounted && data && data.length > 0) setExpenses(data);
+      });
 
-    const unsubExpenses = dbService.subscribeExpenses(currentTripId, (data) => {
-      if (data && data.length > 0) setExpenses(data);
-    });
+      // Also get initial trip data
+      const tripData = await dbService.getTrip(currentTripId);
+      if (mounted && tripData) {
+        setTrip(tripData);
+      }
+      
+      setDataLoaded(true);
 
-    return () => {
-      if (unsubMembers) unsubMembers();
-      if (unsubStops) unsubStops();
-      if (unsubExpenses) unsubExpenses();
+      return () => {
+        if (unsubMembers) unsubMembers();
+        if (unsubStops) unsubStops();
+        if (unsubExpenses) unsubExpenses();
+      };
     };
-  }, [currentTripId]);
+
+    const cleanup = loadTripData();
+    return () => {
+      mounted = false;
+      cleanup.then(fn => fn && fn());
+    };
+  }, [currentTripId, initializeDemoData]);
 
   // Reset to sample Rajasthan Trip scenario
   const handleResetDemo = async () => {
@@ -81,15 +112,12 @@ export default function App() {
         await dbService.saveExpense(demoId, e.id, e);
       }
       setCurrentTripId(demoId);
-      setTrip(defaultDemoTrip);
-      setMembers(defaultDemoMembers);
-      setStops(defaultDemoStops);
-      setExpenses(defaultDemoExpenses);
+      setDataLoaded(false);
       alert("Demo Trip Loaded! Explore Route, Expenses, Members & End-of-trip Settlement.");
     }
   };
 
-  // Stop Actions
+  // Trip Actions
   const handleSaveStop = async (stopId, stopData) => {
     await dbService.saveStop(currentTripId, stopId, stopData);
   };
@@ -123,9 +151,8 @@ export default function App() {
 
   // Join Code & Create Trip Modal Actions
   const handleJoinTripWithCode = async (code, memberData) => {
-    // In live system, search for trip with joinCode matching `code`
     await dbService.addMember(currentTripId, memberData);
-    alert(`Successfully joined ${trip.name} as ${memberData.name}!`);
+    alert(`Successfully joined ${trip?.name || 'trip'} as ${memberData.name}!`);
   };
 
   const handleCreateNewTrip = async (newTripData) => {
@@ -152,8 +179,37 @@ export default function App() {
     setStops([]);
     setExpenses([]);
     setMembers([adminMember]);
+    setDataLoaded(true);
     alert(`Created trip '${newTripData.name}'! Join Code: ${code}`);
   };
+
+  const handleSignOut = async () => {
+    await signOut(auth);
+    // Reset state
+    setCurrentTripId('demo_trip_rajasthan');
+    setTrip(null);
+    setStops([]);
+    setExpenses([]);
+    setMembers([]);
+    setDataLoaded(false);
+  };
+
+  // Show loading state while auth is initializing
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+        <div className="flex flex-col items-center space-y-4">
+          <div className="w-12 h-12 border-4 border-blue-600 border-t-transparent rounded-full animate-spin"></div>
+          <p className="text-gray-600">Loading TripSplit...</p>
+        </div>
+      </div>
+    );
+  }
+
+  // Show landing page for logged out users
+  if (!user) {
+    return <LandingPage onSignIn={() => setIsJoinModalOpen(true)} />;
+  }
 
   return (
     <div className="min-h-screen bg-gray-50 flex flex-col font-sans selection:bg-blue-500 selection:text-white">
@@ -166,11 +222,20 @@ export default function App() {
         setCurrentTab={setCurrentTab}
         onResetDemo={handleResetDemo}
         onOpenJoinModal={() => setIsJoinModalOpen(true)}
+        user={user}
+        onSignOut={handleSignOut}
       />
 
       {/* Main Content Area */}
       <main className="flex-1">
-        {currentTab === 'route' && (
+        {!dataLoaded && !trip && (
+          <div className="max-w-5xl mx-auto px-4 py-20 text-center">
+            <div className="w-12 h-12 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
+            <p className="text-gray-600">Loading trip data...</p>
+          </div>
+        )}
+        
+        {trip && currentTab === 'route' && (
           <RouteManager
             trip={trip}
             stops={stops}
@@ -180,7 +245,7 @@ export default function App() {
           />
         )}
 
-        {currentTab === 'expenses' && (
+        {trip && currentTab === 'expenses' && (
           <ExpenseTracker
             trip={trip}
             members={members}
@@ -190,7 +255,7 @@ export default function App() {
           />
         )}
 
-        {currentTab === 'members' && (
+        {trip && currentTab === 'members' && (
           <MemberManager
             trip={trip}
             members={members}
@@ -199,12 +264,19 @@ export default function App() {
           />
         )}
 
-        {currentTab === 'settlement' && (
+        {trip && currentTab === 'settlement' && (
           <SettlementView
             trip={trip}
             members={members}
             expenses={expenses}
           />
+        )}
+
+        {trip && !dataLoaded && (
+          <div className="max-w-5xl mx-auto px-4 py-20 text-center">
+            <div className="w-12 h-12 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
+            <p className="text-gray-600">Loading trip data...</p>
+          </div>
         )}
       </main>
 
