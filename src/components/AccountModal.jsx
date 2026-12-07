@@ -1,0 +1,259 @@
+import React, { useState, useEffect } from 'react';
+import { LogIn, UserPlus, LogOut, AlertCircle, CheckCircle2, X } from 'lucide-react';
+import { auth, createUserWithEmailAndPassword, signInWithEmailAndPassword, updateProfile, signInWithPopup, GoogleAuthProvider, sendEmailVerification, signOut } from '../firebase/config';
+import { useToast } from '../context/ToastContext';
+
+export default function AccountModal({ 
+  isOpen, 
+  onClose, 
+  user 
+}) {
+  const { showToast } = useToast();
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authName, setAuthName] = useState('');
+  const [isSignUp, setIsSignUp] = useState(true);
+  const [authError, setAuthError] = useState('');
+  const [isAuthLoading, setIsAuthLoading] = useState(false);
+
+  const isUserVerified = user?.emailVerified || user?.providerData?.some(p => p.providerId === 'google.com');
+  const isGoogleUser = user?.providerData?.some(p => p.providerId === 'google.com');
+
+  // Reset form when modal opens/closes
+  useEffect(() => {
+    if (!isOpen) {
+      setAuthEmail('');
+      setAuthPassword('');
+      setAuthName('');
+      setAuthError('');
+      setIsSignUp(true);
+    }
+  }, [isOpen]);
+
+  if (!isOpen) return null;
+
+  const handleAuthSubmit = async (e) => {
+    e.preventDefault();
+    setAuthError('');
+    setIsAuthLoading(true);
+    try {
+      if (isSignUp) {
+        const res = await createUserWithEmailAndPassword(auth, authEmail, authPassword);
+        if (authName) {
+          await updateProfile(res.user, { displayName: authName });
+        }
+        try {
+          await sendEmailVerification(res.user);
+          showToast("Account created! Check your email to verify.", 'success');
+        } catch (verifErr) {
+          console.warn("Email verification could not be sent:", verifErr);
+          showToast("Account created! Please verify your email.", 'warning');
+        }
+      } else {
+        await signInWithEmailAndPassword(auth, authEmail, authPassword);
+        showToast("Logged in successfully!", 'success');
+      }
+      onClose();
+    } catch (err) {
+      setAuthError(err.message || 'Authentication error');
+      showToast(err.message || 'Authentication error', 'error');
+    } finally {
+      setIsAuthLoading(false);
+    }
+  };
+
+  const handleGoogleSignIn = async () => {
+    setAuthError('');
+    setIsAuthLoading(true);
+    try {
+      const provider = new GoogleAuthProvider();
+      await signInWithPopup(auth, provider);
+      showToast("Signed in with Google successfully!", 'success');
+      onClose();
+    } catch (err) {
+      setAuthError(err.message || 'Google authentication error');
+      showToast(err.message || 'Google authentication error', 'error');
+    } finally {
+      setIsAuthLoading(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (!user) return;
+    try {
+      await sendEmailVerification(user);
+      showToast("Verification email sent! Check your inbox.", 'success');
+    } catch (err) {
+      setAuthError("Failed to send verification: " + err.message);
+      showToast("Failed to send verification: " + err.message, 'error');
+    }
+  };
+
+  const handleSignOut = async () => {
+    await signOut(auth);
+    onClose();
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+      <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 animate-in fade-in zoom-in duration-200 relative">
+        
+        <button
+          onClick={onClose}
+          className="absolute top-4 right-4 text-gray-400 hover:text-gray-600 p-1 rounded-lg"
+        >
+          <X className="w-5 h-5" />
+        </button>
+
+        {user ? (
+          // Logged in view
+          <div className="space-y-4">
+            <div className="text-center mb-2">
+              <div className="w-16 h-16 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-2xl flex items-center justify-center mx-auto mb-3">
+                <span className="text-2xl font-bold text-white">{user.displayName?.[0] || user.email?.[0]?.toUpperCase()}</span>
+              </div>
+              <h3 className="font-bold text-gray-900">{user.displayName || 'User'}</h3>
+              <p className="text-xs text-gray-500">{user.email}</p>
+            </div>
+
+            <div className="p-4 bg-gray-50 rounded-xl border border-gray-100">
+              <div className="flex items-center space-x-3">
+                <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center text-white text-sm font-bold">
+                  {user.displayName?.[0] || user.email?.[0]?.toUpperCase()}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="font-bold text-gray-900 truncate text-sm">{user.displayName || 'User'}</p>
+                  <p className="text-xs text-gray-500 truncate">{user.email}</p>
+                </div>
+                {isUserVerified ? (
+                  <CheckCircle2 className="w-5 h-5 text-green-500" title="Email Verified" />
+                ) : (
+                  <AlertCircle className="w-5 h-5 text-amber-500" title="Email Not Verified" />
+                )}
+              </div>
+              
+              {!isUserVerified && !isGoogleUser && (
+                <button
+                  onClick={handleResendVerification}
+                  disabled={isAuthLoading}
+                  className="mt-3 w-full text-xs text-amber-600 hover:text-amber-700 font-medium flex items-center justify-center space-x-1"
+                >
+                  <AlertCircle className="w-3 h-3" />
+                  <span>Resend verification email</span>
+                </button>
+              )}
+              
+              {isGoogleUser && (
+                <p className="mt-2 text-xs text-emerald-600 font-medium flex items-center justify-center space-x-1">
+                  <CheckCircle2 className="w-3 h-3" />
+                  <span>Signed in with Google - verified</span>
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-2 pt-2 border-t border-gray-100">
+              <button
+                onClick={handleSignOut}
+                className="w-full py-3 bg-red-50 hover:bg-red-100 text-red-700 font-bold rounded-xl shadow-sm transition-colors text-sm flex items-center justify-center space-x-2"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>Sign Out</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+          // Logged out view - Auth forms
+          <div className="space-y-4">
+            <div className="text-center mb-6">
+              <div className="w-12 h-12 bg-emerald-100 text-emerald-600 rounded-xl flex items-center justify-center mx-auto mb-3">
+                <LogIn className="w-6 h-6" />
+              </div>
+              <h3 className="font-bold text-gray-900">{isSignUp ? 'Create Account' : 'Welcome Back'}</h3>
+              <p className="text-xs text-gray-500">{isSignUp ? 'Join TripSplit to start planning with friends.' : 'Log in to access your planned trips.'}</p>
+            </div>
+
+            <button
+              onClick={handleGoogleSignIn}
+              disabled={isAuthLoading}
+              className="w-full py-3 bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 font-bold rounded-xl shadow-sm transition-all text-sm flex items-center justify-center space-x-3 mb-4"
+            >
+              <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" className="w-4 h-4" alt="Google" />
+              <span>{isSignUp ? 'Sign up with Google' : 'Log in with Google'}</span>
+            </button>
+
+            <div className="relative my-6 text-center">
+              <hr className="border-gray-200" />
+              <span className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 bg-white px-4 text-[10px] font-bold text-gray-400 uppercase">Or continue with email</span>
+            </div>
+
+            <form onSubmit={handleAuthSubmit} className="space-y-4">
+              {authError && (
+                <div className="p-3 bg-red-50 text-red-700 rounded-xl text-xs font-semibold border border-red-200">
+                  {authError}
+                </div>
+              )}
+
+              {isSignUp && (
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Full Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={authName}
+                    onChange={(e) => setAuthName(e.target.value)}
+                    placeholder="e.g. Aman Sharma"
+                    className="w-full px-4 py-2 border border-gray-300 rounded-xl text-sm"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Email</label>
+                <input
+                  type="email"
+                  required
+                  value={authEmail}
+                  onChange={(e) => setAuthEmail(e.target.value)}
+                  placeholder="user@example.com"
+                  className="w-full px-4 py-2 border border-gray-300 rounded-xl text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Password</label>
+                <input
+                  type="password"
+                  required
+                  value={authPassword}
+                  onChange={(e) => setAuthPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full px-4 py-2 border border-gray-300 rounded-xl text-sm"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={isAuthLoading}
+                className={`w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow-md transition-colors text-sm ${isAuthLoading ? 'opacity-70 cursor-not-allowed' : ''}`}
+              >
+                {isAuthLoading ? 'Please wait...' : isSignUp ? 'Create Account' : 'Log In'}
+              </button>
+
+              <div className="text-center text-xs text-gray-600 pt-2">
+                {isSignUp ? 'Already have an account?' : "Don't have an account?"}{' '}
+                <button
+                  type="button"
+                  onClick={() => setIsSignUp(!isSignUp)}
+                  className="text-blue-600 font-bold underline"
+                >
+                  {isSignUp ? 'Log In' : 'Sign Up'}
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
+      </div>
+    </div>
+  );
+}

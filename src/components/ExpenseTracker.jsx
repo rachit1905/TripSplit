@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Receipt, Plus, Filter, Tag, Calendar, User, DollarSign, CheckSquare, Square, AlertCircle, Edit3, Trash2, ShieldAlert } from 'lucide-react';
 import { isMemberPresentAt } from '../utils/presence';
 import { calculateSplits } from '../utils/settlement';
+import { useToast } from '../context/ToastContext';
 
 const CATEGORIES = [
   { id: 'stay', label: 'Hotel & Stay', icon: '🏨', color: 'bg-amber-100 text-amber-800 border-amber-200' },
@@ -13,6 +14,7 @@ const CATEGORIES = [
 ];
 
 export default function ExpenseTracker({ trip, members, expenses, onSaveExpense, onDeleteExpense }) {
+  const { showToast } = useToast();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingExpense, setEditingExpense] = useState(null);
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState('all');
@@ -100,7 +102,10 @@ export default function ExpenseTracker({ trip, members, expenses, onSaveExpense,
     if (splitType === 'exact') {
       const sumExact = selectedParticipantIds.reduce((acc, id) => acc + (exactAmounts[id] || 0), 0);
       if (Math.abs(sumExact - numAmount) > 0.05) {
-        alert(`The exact amounts sum (${trip.baseCurrency || '₹'}${sumExact}) must equal total expense amount (${trip.baseCurrency || '₹'}${numAmount}).`);
+        showToast(
+          `Exact amounts (${trip.baseCurrency || '₹'}${sumExact}) must equal total (${trip.baseCurrency || '₹'}${numAmount}).`,
+          'error'
+        );
         return;
       }
     }

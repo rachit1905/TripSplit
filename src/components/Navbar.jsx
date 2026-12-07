@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Compass, Users, MapPin, Receipt, BarChart3, Sparkles, Copy, Check, LogOut, Share2, ChevronDown, Trash2, FolderOpen, Plus, LogIn, UserPlus } from 'lucide-react';
+import { Compass, Users, MapPin, Receipt, BarChart3, Sparkles, Copy, Check, LogOut, Share2, ChevronDown, Trash2, FolderOpen, Plus, LogIn, UserPlus, Bell } from 'lucide-react';
 
 export default function Navbar({ 
   trip, 
@@ -8,6 +8,7 @@ export default function Navbar({
   setCurrentTab, 
   onLoadDemo, 
   onOpenJoinModal, 
+  onOpenAccountModal,
   user, 
   onSignOut,
   userTrips = [],
@@ -178,7 +179,7 @@ export default function Navbar({
               </button>
             )}
 
-            {/* Account Menu - Separated from Join/Create */}
+            {/* Account Menu - Only shows profile/sign out, not join/create */}
             <div className="relative">
               <button
                 onClick={() => setIsAccountMenuOpen(!isAccountMenuOpen)}
@@ -208,34 +209,12 @@ export default function Navbar({
                       <div className="px-3 py-2 border-b border-gray-100">
                         <p className="text-xs font-bold text-gray-900 truncate">{user.displayName || 'User'}</p>
                         <p className="text-[10px] text-gray-500 truncate">{user.email}</p>
-                        {!user.emailVerified && !user.providerData?.some(p => p.providerId === 'google.com') && (
+                        {!isUserVerified && (
                           <p className="text-[10px] text-amber-600 mt-1 flex items-center space-x-1">
                             <span className="w-2.5 h-2.5" /> Email not verified
                           </p>
                         )}
                       </div>
-                      
-                      <button
-                        onClick={() => { onOpenJoinModal('join'); setIsAccountMenuOpen(false); }}
-                        className="w-full flex items-center space-x-2 px-3 py-2 text-left text-gray-700 hover:bg-gray-50 text-xs font-medium"
-                        disabled={!isUserVerified}
-                      >
-                        <Users className={`w-4 h-4 ${!isUserVerified ? 'text-gray-300' : 'text-indigo-600'}`} />
-                        <span className={!isUserVerified ? 'text-gray-400' : ''}>Join Trip</span>
-                        {!isUserVerified && <span className="text-[10px] text-amber-500 ml-auto">Verify email</span>}
-                      </button>
-                      
-                      <button
-                        onClick={() => { onOpenJoinModal('create'); setIsAccountMenuOpen(false); }}
-                        className="w-full flex items-center space-x-2 px-3 py-2 text-left text-gray-700 hover:bg-gray-50 text-xs font-medium"
-                        disabled={!isUserVerified}
-                      >
-                        <Plus className={`w-4 h-4 ${!isUserVerified ? 'text-gray-300' : 'text-blue-600'}`} />
-                        <span className={!isUserVerified ? 'text-gray-400' : ''}>Create Trip</span>
-                        {!isUserVerified && <span className="text-[10px] text-amber-500 ml-auto">Verify email</span>}
-                      </button>
-                      
-                      <div className="border-t border-gray-100 my-1" />
                       
                       <button
                         onClick={onSignOut}
@@ -248,7 +227,7 @@ export default function Navbar({
                   ) : (
                     <>
                       <button
-                        onClick={() => { onOpenJoinModal('auth'); setIsAccountMenuOpen(false); }}
+                        onClick={() => { onOpenAccountModal(); setIsAccountMenuOpen(false); }}
                         className="w-full flex items-center space-x-2 px-3 py-2 text-left text-gray-700 hover:bg-gray-50 text-xs font-medium"
                       >
                         <LogIn className="w-4 h-4 text-indigo-600" />

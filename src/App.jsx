@@ -1,17 +1,20 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { auth, onAuthStateChanged, signOut } from './firebase/config';
-import { Compass, Users, Sparkles, MapPin, ArrowRight } from 'lucide-react';
+import { Compass, Users, Sparkles, MapPin, ArrowRight, AlertCircle, CheckCircle2, Calendar, Lock } from 'lucide-react';
 import Navbar from './components/Navbar';
 import RouteManager from './components/RouteManager';
 import ExpenseTracker from './components/ExpenseTracker';
 import MemberManager from './components/MemberManager';
 import SettlementView from './components/SettlementView';
 import JoinTripModal from './components/JoinTripModal';
+import AccountModal from './components/AccountModal';
 import LandingPage from './components/LandingPage';
 import { dbService } from './services/db';
 import { defaultDemoTrip, defaultDemoStops, defaultDemoExpenses } from './utils/demoData';
+import { ToastProvider, useToast } from './context/ToastContext';
+import { ConfirmProvider, useConfirm } from './context/ConfirmContext';
 
-export default function App() {
+function AppContent() {
   const [user, setUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [currentTripId, setCurrentTripId] = useState(null);
@@ -22,11 +25,18 @@ export default function App() {
   const [currentTab, setCurrentTab] = useState('route');
   const [isJoinModalOpen, setIsJoinModalOpen] = useState(false);
   const [joinModalActiveTab, setJoinModalActiveTab] = useState('join');
+  const [isAccountModalOpen, setIsAccountModalOpen] = useState(false);
   const [dataLoaded, setDataLoaded] = useState(false);
+  const [showUnverifiedBanner, setShowUnverifiedBanner] = useState(false);
   
   // Track created trips to show in user's trip list
   const [userTrips, setUserTrips] = useState([]);
   const tripsRef = useRef(new Set());
+
+  const { showToast } = useToast();
+  const { requestConfirm } = useConfirm();
+
+  const isUserVerified = user?.emailVerified || user?.providerData?.some(p => p.providerId === 'google.com');
 
   // Init trips list for authenticated users
   useEffect(() => {
@@ -42,7 +52,7 @@ export default function App() {
       };
       initializeUserTrips();
     }
-  }, [user]);
+  }, [user, currentTripId]);
 
   // Watch for deleted trips
   useEffect(() => {
@@ -154,45 +164,48 @@ export default function App() {
   // Load sample Rajasthan Trip scenario with ONLY the logged-in user
   const handleLoadDemoTrip = async () => {
     if (!user) {
-      alert("Please sign in first to load the demo trip.");
-      setJoinModalActiveTab('auth');
-      setIsJoinModalOpen(true);
+      showToast("Please sign in first to load the demo trip.", 'warning');
+      setIsAccountModalOpen(true);
+      return;
+    }
+    if (!isUserVerified) {
+      showToast("Please verify your email to load demo trips.", 'warning');
       return;
     }
     
-    if (!window.confirm("Load sample 'Rajasthan Trip' scenario with your account as the organizer?")) {
-      return;
-    }
-    
-    const timestamp = Date.now();
-    const randomStr = Math.random().toString(36).substr(2, 6);
-    const demoId = `demo_trip_rajasthan_${timestamp}_${randomStr}`;
-    
-    await dbService.saveTrip(demoId, defaultDemoTrip);
-    
-    // Add ONLY the logged-in user as admin (no fake users)
-    const adminMember = {
-      name: user.displayName || user.email?.split('@')[0] || 'Trip Organizer',
-      email: user.email,
-      uid: user.uid,
-      role: 'admin',
-      avatarColor: user.photoURL || '#2563eb',
-      intervals: [
-        { intervalId: 'int_1', joinedAt: new Date().toISOString(), leftAt: null }
-      ]
-    };
-    await dbService.addMember(demoId, adminMember);
-    
-    for (const s of defaultDemoStops) {
-      await dbService.saveStop(demoId, s.id, s);
-    }
-    for (const e of defaultDemoExpenses) {
-      await dbService.saveExpense(demoId, e.id, e);
-    }
-    
-    setCurrentTripId(demoId);
-    setIsJoinModalOpen(false);
-    alert("Demo Trip Loaded! You're the organizer. Add stops, expenses, and invite friends with the join code.");
+    requestConfirm(
+      "Load sample 'Rajasthan Trip' scenario with your account as the organizer?",
+      async () => {
+        const timestamp = Date.now();
+        const randomStr = Math.random().toString(36).substr(2, 6);
+        const demoId = `demo_trip_rajasthan_${timestamp}_${randomStr}`;
+        
+        await dbService.saveTrip(demoId, defaultDemoTrip);
+        
+        // Add ONLY the logged-in user as admin (no fake users)
+        const adminMember = {
+          name: user.displayName || user.email?.split('@')[0] || 'Trip Organizer',
+          email: user.email,
+          uid: user.uid,
+          role: 'admin',
+          avatarColor: user.photoURL || '#2563eb',
+          intervals: [
+            { intervalId: 'int_1', joinedAt: new Date().toISOString(), leftAt: null }
+          ]
+        };
+        await dbService.addMember(demoId, adminMember);
+        
+        for (const s of defaultDemoStops) {
+          await dbService.saveStop(demoId, s.id, s);
+        }
+        for (const e of defaultDemoExpenses) {
+          await dbService.saveExpense(demoId, e.id, e);
+        }
+        
+        setCurrentTripId(demoId);
+        showToast("Demo Trip Loaded! You're the organizer.", 'success');
+      }
+    );
   };
 
   // Trip Actions
@@ -230,14 +243,19 @@ export default function App() {
   // Join Code & Create Trip Modal Actions
   const handleJoinTripWithCode = async (code) => {
     if (!user) {
-      alert("Please sign in first.");
+      showToast("Please sign in first.", 'warning');
       return;
     }
+    if (!isUserVerified) {
+      showToast("Please verify your email to join trips.", 'warning');
+      return;
+    }
+    
     const allTrips = await dbService.getAllTrips();
     const targetTrip = allTrips.find(t => t.joinCode?.toUpperCase() === code.trim());
     
     if (!targetTrip) {
-      alert(`Trip with code '${code}' not found!`);
+      showToast(`Trip with code '${code}' not found!`, 'error');
       return;
     }
 
@@ -257,13 +275,18 @@ export default function App() {
     };
 
     await dbService.addMember(targetTrip.id, memberData);
-    alert(`Successfully joined ${targetTrip.name}!`);
+    showToast(`Successfully joined ${targetTrip.name}!`, 'success');
     
     setCurrentTripId(targetTrip.id);
   };
 
   const handleCreateNewTrip = async (newTripData) => {
     if (!user) return;
+    if (!isUserVerified) {
+      showToast("Please verify your email to create trips.", 'warning');
+      return;
+    }
+    
     const timestamp = Date.now();
     const randomStr = Math.random().toString(36).substr(2, 6);
     const newId = `trip_${timestamp}_${randomStr}`;
@@ -292,7 +315,7 @@ export default function App() {
     await dbService.addMember(newId, adminMember);
 
     setCurrentTripId(newId);
-    alert(`Created trip '${newTripData.name}'! Join Code: ${code}`);
+    showToast(`Created trip '${newTripData.name}'! Join Code: ${code}`, 'success');
     
     const updatedUserTrips = [...userTrips, fullTrip];
     setUserTrips(updatedUserTrips);
@@ -315,46 +338,32 @@ export default function App() {
   };
 
   const handleDeleteTrip = async (tripId) => {
-    if (!window.confirm(`Delete this trip? All data will be permanently deleted.`)) return;
-    await dbService.deleteTrip(tripId);
-    const updatedUserTrips = userTrips.filter(t => t.id !== tripId);
-    setUserTrips(updatedUserTrips);
-    tripsRef.current.delete(tripId);
-    if (currentTripId === tripId) {
-      if (updatedUserTrips.length > 0) {
-        setCurrentTripId(updatedUserTrips[0].id);
-      } else {
-        setCurrentTripId(null);
+    requestConfirm(
+      `Delete this trip? All data will be permanently deleted.`,
+      async () => {
+        await dbService.deleteTrip(tripId);
+        const updatedUserTrips = userTrips.filter(t => t.id !== tripId);
+        setUserTrips(updatedUserTrips);
+        tripsRef.current.delete(tripId);
+        if (currentTripId === tripId) {
+          if (updatedUserTrips.length > 0) {
+            setCurrentTripId(updatedUserTrips[0].id);
+          } else {
+            setCurrentTripId(null);
+          }
+        }
       }
-    }
-  };
-
-  // Show loading state while auth is initializing
-  if (authLoading) {
-    return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <div className="flex flex-col items-center space-y-4">
-          <div className="w-12 h-12 border-4 border-blue-600 border-t-transparent rounded-full animate-spin"></div>
-          <p className="text-gray-600">Loading TripSplit...</p>
-        </div>
-      </div>
     );
-  }
+  };
 
   // Show landing page for logged out users
   if (!user) {
     return (
       <>
-        <LandingPage onSignIn={() => { setJoinModalActiveTab('auth'); setIsJoinModalOpen(true); }} />
-        <JoinTripModal
-          isOpen={isJoinModalOpen}
-          onClose={() => setIsJoinModalOpen(false)}
-          onJoinTripWithCode={handleJoinTripWithCode}
-          onCreateNewTrip={handleCreateNewTrip}
-          userTrips={userTrips}
-          onLoadTrip={handleLoadTrip}
-          onDeleteTrip={handleDeleteTrip}
-          defaultActiveTab={joinModalActiveTab}
+        <LandingPage onSignIn={() => setIsAccountModalOpen(true)} />
+        <AccountModal
+          isOpen={isAccountModalOpen}
+          onClose={() => setIsAccountModalOpen(false)}
           user={user}
         />
       </>
@@ -364,6 +373,27 @@ export default function App() {
   return (
     <div className="min-h-screen bg-gray-50 flex flex-col font-sans selection:bg-blue-500 selection:text-white">
       
+      {/* Unverified Banner on Main Page */}
+      {user && !isUserVerified && (
+        <div className="bg-amber-50 border-b border-amber-100 px-4 py-3">
+          <div className="max-w-7xl mx-auto flex items-center justify-between">
+            <div className="flex items-center space-x-3">
+              <AlertCircle className="w-5 h-5 text-amber-600 flex-shrink-0" />
+              <div>
+                <p className="text-sm font-semibold text-amber-800">Email not verified</p>
+                <p className="text-xs text-amber-700">Verify your email to create or join trips.</p>
+              </div>
+            </div>
+            <button
+              onClick={() => setIsAccountModalOpen(true)}
+              className="px-4 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-lg transition-colors"
+            >
+              Verify Now
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Top Navbar */}
       <Navbar
         trip={trip}
@@ -372,6 +402,7 @@ export default function App() {
         setCurrentTab={setCurrentTab}
         onLoadDemo={handleLoadDemoTrip}
         onOpenJoinModal={(tab) => { setJoinModalActiveTab(tab || 'join'); setIsJoinModalOpen(true); }}
+        onOpenAccountModal={() => setIsAccountModalOpen(true)}
         user={user}
         onSignOut={handleSignOut}
         userTrips={userTrips}
@@ -394,29 +425,46 @@ export default function App() {
               <p className="text-gray-600 max-w-lg mx-auto mb-8 text-base leading-relaxed">
                 You don't have any active trips right now. Get started by creating a new trip, joining an existing trip with a code, or trying our sample Rajasthan trip scenario.
               </p>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <button
-                  onClick={() => { setJoinModalActiveTab('create'); setIsJoinModalOpen(true); }}
-                  className="p-6 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl font-bold shadow-lg transition-all flex flex-col items-center space-y-2 group"
-                >
-                  <Compass className="w-6 h-6 group-hover:scale-110 transition-transform" />
-                  <span>Create New Trip</span>
-                </button>
-                <button
-                  onClick={() => { setJoinModalActiveTab('join'); setIsJoinModalOpen(true); }}
-                  className="p-6 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl font-bold shadow-lg transition-all flex flex-col items-center space-y-2 group"
-                >
-                  <Users className="w-6 h-6 group-hover:scale-110 transition-transform" />
-                  <span>Join with Code</span>
-                </button>
-                <button
-                  onClick={handleLoadDemoTrip}
-                  className="p-6 bg-amber-500 hover:bg-amber-600 text-white rounded-2xl font-bold shadow-lg transition-all flex flex-col items-center space-y-2 group"
-                >
-                  <Sparkles className="w-6 h-6 group-hover:scale-110 transition-transform" />
-                  <span>Load Demo Trip</span>
-                </button>
-              </div>
+              
+              {!isUserVerified ? (
+                <div className="p-4 bg-amber-50 border border-amber-100 rounded-2xl mb-6 text-left">
+                  <div className="flex items-center space-x-2 text-amber-700 mb-2">
+                    <AlertCircle className="w-5 h-5" />
+                    <span className="font-bold text-sm">Email not verified</span>
+                  </div>
+                  <p className="text-xs text-amber-600 mb-3">Verify your email to create or join trips.</p>
+                  <button
+                    onClick={() => setIsAccountModalOpen(true)}
+                    className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white text-sm font-bold rounded-xl transition-colors"
+                  >
+                    Go to Account Settings
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <button
+                    onClick={() => { setJoinModalActiveTab('create'); setIsJoinModalOpen(true); }}
+                    className="p-6 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl font-bold shadow-lg transition-all flex flex-col items-center space-y-2 group"
+                  >
+                    <Compass className="w-6 h-6 group-hover:scale-110 transition-transform" />
+                    <span>Create New Trip</span>
+                  </button>
+                  <button
+                    onClick={() => { setJoinModalActiveTab('join'); setIsJoinModalOpen(true); }}
+                    className="p-6 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl font-bold shadow-lg transition-all flex flex-col items-center space-y-2 group"
+                  >
+                    <Users className="w-6 h-6 group-hover:scale-110 transition-transform" />
+                    <span>Join with Code</span>
+                  </button>
+                  <button
+                    onClick={handleLoadDemoTrip}
+                    className="p-6 bg-amber-500 hover:bg-amber-600 text-white rounded-2xl font-bold shadow-lg transition-all flex flex-col items-center space-y-2 group"
+                  >
+                    <Sparkles className="w-6 h-6 group-hover:scale-110 transition-transform" />
+                    <span>Load Demo Trip</span>
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -508,6 +556,23 @@ export default function App() {
         user={user}
       />
 
+      {/* Account Modal */}
+      <AccountModal
+        isOpen={isAccountModalOpen}
+        onClose={() => setIsAccountModalOpen(false)}
+        user={user}
+      />
+
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ToastProvider>
+      <ConfirmProvider>
+        <AppContent />
+      </ConfirmProvider>
+    </ToastProvider>
   );
 }
