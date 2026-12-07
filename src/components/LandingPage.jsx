@@ -1,17 +1,17 @@
 import React from 'react';
 import { Compass, Users, MapPin, Receipt, BarChart3, Shield, ArrowRight, Sparkles, CheckCircle2, DollarSign, Route, Calculator, Handshake, Globe } from 'lucide-react';
 
-export default function LandingPage({ onSignIn }) {
+export default function LandingPage({ onSignIn, pendingJoinCode = '', onDismissInvite }) {
   const useCases = [
     {
       icon: Route,
       title: 'Plan Multi-Stop Routes',
-      description: 'Add unlimited stops to your trip with arrival/departure times, travel modes (train, bus, flight, cab, bike, walking), and detailed notes for each location. Visualize your entire journey on one screen.'
+      description: 'Add unlimited stops to your trip with arrival times, travel modes (train, bus, flight, cab, bike, walking), and detailed notes for each location. Visualize your entire journey on one screen.'
     },
     {
       icon: Users,
       title: 'Flexible Group Collaboration',
-      description: 'Members can join and leave multiple times during the trip. The app tracks presence intervals automatically so everyone pays their fair share — whether they were there for the full trip or just a weekend.'
+      description: 'Track each member\'s entry and exit time automatically so everyone pays their fair share — whether they stay for the full trip or just a weekend.'
     },
     {
       icon: Receipt,
@@ -45,6 +45,36 @@ export default function LandingPage({ onSignIn }) {
 
   return (
     <div className="min-h-screen bg-gray-50 flex flex-col">
+      {pendingJoinCode && (
+        <div className="bg-indigo-600 text-white px-4 py-3 border-b border-indigo-500">
+          <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
+            <div className="flex items-center space-x-2 text-xs sm:text-sm font-medium">
+              <Users className="w-4 h-4 text-amber-300 flex-shrink-0" />
+              <span>
+                You&apos;ve been invited to join a trip (Code: <strong className="font-mono tracking-wider">{pendingJoinCode}</strong>). Sign in or create an account to join.
+              </span>
+            </div>
+            <div className="flex items-center space-x-2 self-end sm:self-auto">
+              <button
+                type="button"
+                onClick={onSignIn}
+                className="px-3.5 py-1.5 bg-white text-indigo-700 hover:bg-indigo-50 rounded-lg text-xs font-bold shadow-sm transition-colors"
+              >
+                Sign In to Join
+              </button>
+              {onDismissInvite && (
+                <button
+                  type="button"
+                  onClick={onDismissInvite}
+                  className="px-2.5 py-1.5 text-indigo-100 hover:text-white text-xs font-medium"
+                >
+                  Dismiss
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
       {/* Hero Section */}
       <header className="bg-gradient-to-br from-blue-600 via-indigo-600 to-purple-600 text-white relative overflow-hidden">
         <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,_var(--tw-gradient-stops))] from-blue-500/20 via-transparent to-transparent" />
@@ -77,7 +107,7 @@ export default function LandingPage({ onSignIn }) {
                 className="flex items-center justify-center space-x-2 bg-white text-blue-700 hover:bg-blue-50 px-6 sm:px-8 py-3 sm:py-4 rounded-xl font-bold text-base sm:text-lg shadow-xl transition-all duration-200 hover:shadow-2xl border border-white/30"
               >
                 <ArrowRight className="w-4 h-4 sm:w-5 sm:h-5" />
-                <span>Get Started — Create Account</span>
+                <span>{pendingJoinCode ? `Sign In / Sign Up to Join ${pendingJoinCode}` : 'Get Started — Create Account'}</span>
               </button>
             </div>
 

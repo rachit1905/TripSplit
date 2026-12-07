@@ -1,27 +1,51 @@
-import React, { useState, useRef } from 'react';
-import { Users, UserPlus, Shield, UserCheck, Calendar, Clock, Edit2, Trash2, CheckCircle2, AlertCircle, UserMinus, Share2, Copy, Check } from 'lucide-react';
+import React, { useState, useRef, useEffect } from 'react';
+import { Users, UserPlus, Shield, Edit2, Trash2, Share2, Copy, Check, X, LogOut } from 'lucide-react';
+import { toLocalDateTimeInput, getDefaultDateTimeForTrip } from '../utils/date';
+import { getMemberEntryExit, getTripTimeBounds, clampTimestampToBounds } from '../utils/presence';
 import { useToast } from '../context/ToastContext';
 
-export default function MemberManager({ trip, members, onAddMember, onUpdateMember, currentUser }) {
+const AVATAR_PALETTE = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899'];
+
+function isValidCssColor(val) {
+  return typeof val === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(val);
+}
+
+export default function MemberManager({ trip, stops = [], members, onAddMember, onUpdateMember, onDeleteMember, onLeaveTrip, currentUser }) {
   const { showToast } = useToast();
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [role, setRole] = useState('member');
-  const [joinedAt, setJoinedAt] = useState(trip?.startDate ? `${trip.startDate}T08:00` : '2026-03-01T08:00');
+  const [joinedAt, setJoinedAt] = useState(() => getDefaultDateTimeForTrip(trip, '08:00'));
   const [copiedJoinCode, setCopiedJoinCode] = useState(false);
   const [isAddingMember, setIsAddingMember] = useState(false);
-  const [isSavingIntervals, setIsSavingIntervals] = useState(false);
+  const [isSavingDates, setIsSavingDates] = useState(false);
   const addingMemberRef = useRef(false);
-  const savingIntervalsRef = useRef(false);
+  const savingDatesRef = useRef(false);
 
-  // Interval editor modal
+  // Entry & exit editor modal
   const [editingMember, setEditingMember] = useState(null);
-  const [intervals, setIntervals] = useState([]);
+  const [editJoinedAt, setEditJoinedAt] = useState('');
+  const [editLeftAt, setEditLeftAt] = useState('');
 
-  // Check if current user is admin (role === 'admin' or trip creator)
+  const tripBounds = getTripTimeBounds(stops, trip);
+  const minInputBound = tripBounds.minEntryMs !== null ? toLocalDateTimeInput(new Date(tripBounds.minEntryMs)) : undefined;
+  const maxInputBound = tripBounds.maxExitMs !== null ? toLocalDateTimeInput(new Date(tripBounds.maxExitMs)) : undefined;
+
   const currentUserMember = currentUser ? members.find(m => m.uid === currentUser.uid) : null;
   const isCurrentAdmin = currentUserMember?.role === 'admin' || trip?.creatorUid === currentUser?.uid;
+
+  useEffect(() => {
+    if (!isAddModalOpen && !editingMember) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') {
+        if (isAddModalOpen && !addingMemberRef.current) setIsAddModalOpen(false);
+        if (editingMember && !savingDatesRef.current) setEditingMember(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isAddModalOpen, editingMember]);
 
   const copyJoinCode = () => {
     if (!trip?.joinCode) return;
@@ -30,23 +54,51 @@ export default function MemberManager({ trip, members, onAddMember, onUpdateMemb
     setTimeout(() => setCopiedJoinCode(false), 2000);
   };
 
+  const openAddModal = () => {
+    setName('');
+    setEmail('');
+    setRole('member');
+    const defaultMs = clampTimestampToBounds(Date.now(), tripBounds) ?? Date.now();
+    setJoinedAt(toLocalDateTimeInput(new Date(defaultMs)));
+    setIsAddModalOpen(true);
+  };
+
+  const handleCloseAddModal = () => {
+    if (addingMemberRef.current) return;
+    setIsAddModalOpen(false);
+  };
+
+  const handleCloseDatesModal = () => {
+    if (savingDatesRef.current) return;
+    setEditingMember(null);
+  };
+
   const handleAddMemberSubmit = async (e) => {
     e.preventDefault();
     if (addingMemberRef.current) return;
     if (!name.trim()) return;
 
+    const joinedMs = new Date(joinedAt).getTime();
+    if (Number.isNaN(joinedMs)) {
+      showToast('Please enter a valid entry date and time.', 'warning');
+      return;
+    }
+    if (tripBounds.minEntryMs !== null && joinedMs < tripBounds.minEntryMs) {
+      showToast('Entry time cannot be before the start time of the trip.', 'warning');
+      return;
+    }
+    if (tripBounds.maxExitMs !== null && joinedMs > tripBounds.maxExitMs) {
+      showToast('Entry time cannot be after the end of the trip.', 'warning');
+      return;
+    }
+
     const newMemberData = {
-      name,
-      email: email || `${name.toLowerCase().replace(/\s+/g, '')}@example.com`,
+      name: name.trim(),
+      email: email.trim() || `${name.trim().toLowerCase().replace(/\s+/g, '')}@example.com`,
       role,
-      avatarColor: ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899'][Math.floor(Math.random() * 6)],
-      intervals: [
-        {
-          intervalId: 'int_' + Math.random().toString(36).substr(2, 6),
-          joinedAt: new Date(joinedAt).toISOString(),
-          leftAt: null // currently active
-        }
-      ]
+      avatarColor: AVATAR_PALETTE[Math.floor(Math.random() * AVATAR_PALETTE.length)],
+      joinedAt: new Date(joinedMs).toISOString(),
+      leftAt: null
     };
 
     addingMemberRef.current = true;
@@ -62,215 +114,299 @@ export default function MemberManager({ trip, members, onAddMember, onUpdateMemb
     }
   };
 
-  const openIntervalModal = (member) => {
-    setEditingMember(member);
-    setIntervals(member.intervals ? JSON.parse(JSON.stringify(member.intervals)) : []);
-  };
+  const openDatesModal = (member) => {
+    const entryExit = getMemberEntryExit(member);
+    const rawJoinMs = entryExit.joinedAt ? new Date(entryExit.joinedAt).getTime() : Date.now();
+    const clampedJoinMs = clampTimestampToBounds(rawJoinMs, tripBounds) ?? rawJoinMs;
 
-  const addInterval = () => {
-    setIntervals([
-      ...intervals,
-      {
-        intervalId: 'int_' + Math.random().toString(36).substr(2, 6),
-        joinedAt: new Date().toISOString().slice(0, 16),
-        leftAt: null
+    let clampedLeftStr = '';
+    if (entryExit.leftAt) {
+      const rawLeftMs = new Date(entryExit.leftAt).getTime();
+      const clampedLeftMs = clampTimestampToBounds(rawLeftMs, tripBounds);
+      if (clampedLeftMs !== null) {
+        clampedLeftStr = toLocalDateTimeInput(new Date(Math.max(clampedLeftMs, clampedJoinMs)));
       }
-    ]);
+    }
+
+    setEditingMember(member);
+    setEditJoinedAt(toLocalDateTimeInput(new Date(clampedJoinMs)));
+    setEditLeftAt(clampedLeftStr);
   };
 
-  const removeInterval = (idx) => {
-    const updated = intervals.filter((_, i) => i !== idx);
-    setIntervals(updated);
-  };
-
-  const updateIntervalField = (idx, field, value) => {
-    const updated = [...intervals];
-    updated[idx][field] = value ? (field === 'leftAt' && value === 'active' ? null : value) : null;
-    setIntervals(updated);
-  };
-
-  const saveIntervals = async () => {
-    if (savingIntervalsRef.current) return;
+  const saveEntryExitDates = async (e) => {
+    e.preventDefault();
+    if (savingDatesRef.current) return;
     if (!editingMember) return;
-    savingIntervalsRef.current = true;
-    setIsSavingIntervals(true);
+
+    if (!editJoinedAt) {
+      showToast('Please select an entry date and time.', 'warning');
+      return;
+    }
+
+    const joinedMs = new Date(editJoinedAt).getTime();
+    if (Number.isNaN(joinedMs)) {
+      showToast('Please enter a valid entry date and time.', 'warning');
+      return;
+    }
+    if (tripBounds.minEntryMs !== null && joinedMs < tripBounds.minEntryMs) {
+      showToast('Entry time cannot be before the start time of the trip.', 'warning');
+      return;
+    }
+    if (tripBounds.maxExitMs !== null && joinedMs > tripBounds.maxExitMs) {
+      showToast('Entry time cannot be after the end of the trip.', 'warning');
+      return;
+    }
+
+    let leftIso = null;
+    if (editLeftAt) {
+      const leftMs = new Date(editLeftAt).getTime();
+      if (Number.isNaN(leftMs)) {
+        showToast('Please enter a valid exit date and time.', 'warning');
+        return;
+      }
+      if (leftMs < joinedMs) {
+        showToast('Exit time cannot be earlier than entry time.', 'warning');
+        return;
+      }
+      if (tripBounds.maxExitMs !== null && leftMs > tripBounds.maxExitMs) {
+        showToast('Exit time cannot be after the end of the trip.', 'warning');
+        return;
+      }
+      leftIso = new Date(leftMs).toISOString();
+    }
+
+    savingDatesRef.current = true;
+    setIsSavingDates(true);
     try {
-      await onUpdateMember(editingMember.id, { intervals });
+      await onUpdateMember(editingMember.id, {
+        joinedAt: new Date(joinedMs).toISOString(),
+        leftAt: leftIso
+      });
+      showToast(`Updated entry & exit time for ${editingMember.name}.`, 'success');
       setEditingMember(null);
     } finally {
-      savingIntervalsRef.current = false;
-      setIsSavingIntervals(false);
+      savingDatesRef.current = false;
+      setIsSavingDates(false);
     }
   };
 
   const toggleRole = async (member) => {
-    // Check if current user is admin
     if (!isCurrentAdmin) {
       showToast("Only admins can change member roles.", 'error');
       return;
     }
 
     const newRole = member.role === 'admin' ? 'member' : 'admin';
-    
-    // If demoting an admin to member, check there's at least 1 admin left
+
     if (member.role === 'admin' && newRole === 'member') {
       const adminCount = members.filter(m => m.role === 'admin').length;
-      
+
       if (adminCount <= 1) {
         showToast("There must be at least 1 admin for each trip.", 'error');
         return;
       }
-      
-      // If the member being demoted is the current user themselves
+
       if (currentUser && member.uid === currentUser.uid) {
         showToast("You cannot demote yourself as the last admin.", 'error');
         return;
       }
     }
-    
+
     await onUpdateMember(member.id, { role: newRole });
     showToast(`Role changed to ${newRole}`, 'success');
   };
 
   return (
-    <div className="max-w-5xl mx-auto px-4 py-8">
-      
+    <div className="max-w-5xl mx-auto px-3 sm:px-4 py-5 sm:py-8">
       {/* Header */}
-      <div className="bg-gradient-to-r from-indigo-600 via-purple-600 to-blue-600 rounded-2xl p-4 sm:p-6 text-white shadow-lg mb-8 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+      <div className="bg-gradient-to-r from-indigo-600 via-purple-600 to-blue-600 rounded-2xl p-4 sm:p-6 text-white shadow-lg mb-6 sm:mb-8 flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div className="flex-1 min-w-0">
-          <div className="flex items-center space-x-2 text-indigo-100 text-sm font-semibold uppercase tracking-wider mb-1 flex-wrap gap-2">
+          <div className="flex items-center space-x-2 text-indigo-100 text-xs sm:text-sm font-semibold uppercase tracking-wider mb-1">
             <Users className="w-4 h-4 text-amber-300 flex-shrink-0" />
-            <span>Collaborative Group & Multi-Interval Presence</span>
+            <span>Collaborative Group & Entry / Exit Tracking</span>
           </div>
           <h1 className="text-xl sm:text-2xl lg:text-3xl font-extrabold tracking-tight">
             Trip Members ({members.length})
           </h1>
-          <p className="text-indigo-100 text-sm mt-1">
-            Guests can join and leave multiple times. Configure active intervals so expenses are split accurately.
+          <p className="text-indigo-100 text-xs sm:text-sm mt-1">
+            Configure each member&apos;s entry and exit time so expenses are split fairly based on when they were on the trip.
           </p>
         </div>
 
-        <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 w-full sm:w-auto">
-          {/* Join Code Display - Visible on all screens */}
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 sm:gap-3 w-full md:w-auto">
           {trip?.joinCode && (
-            <div className="flex items-center space-x-2 bg-white/10 backdrop-blur-sm border border-white/20 rounded-xl px-4 py-3 w-full sm:w-auto">
-              <Share2 className="w-5 h-5 text-amber-300 flex-shrink-0" />
+            <div className="flex items-center justify-between sm:justify-start space-x-2 bg-white/10 backdrop-blur-sm border border-white/20 rounded-xl px-3 sm:px-4 py-2.5 w-full sm:w-auto">
               <div className="flex items-center space-x-2 min-w-0">
-                <span className="text-xs font-medium text-indigo-100 hidden sm:inline">Share Code:</span>
-                <strong className="font-mono text-base text-white truncate bg-white/5 px-3 py-1 rounded-lg border border-white/10 flex-1 min-w-0">
+                <Share2 className="w-4 h-4 sm:w-5 sm:h-5 text-amber-300 flex-shrink-0" />
+                <span className="text-xs font-medium text-indigo-100 hidden sm:inline">Code:</span>
+                <strong className="font-mono text-sm sm:text-base text-white truncate bg-white/5 px-2.5 py-0.5 rounded-lg border border-white/10">
                   {trip.joinCode}
                 </strong>
-                <button
-                  onClick={copyJoinCode}
-                  className="flex-shrink-0 p-2 bg-white/10 hover:bg-white/20 rounded-lg text-indigo-100 hover:text-white transition-colors"
-                  title="Copy join code"
-                >
-                  {copiedJoinCode ? (
-                    <Check className="w-4 h-4 text-emerald-400" />
-                  ) : (
-                    <Copy className="w-4 h-4" />
-                  )}
-                </button>
               </div>
+              <button
+                type="button"
+                onClick={copyJoinCode}
+                className="flex-shrink-0 p-1.5 sm:p-2 bg-white/10 hover:bg-white/20 rounded-lg text-indigo-100 hover:text-white transition-colors"
+                title="Copy join code"
+                aria-label="Copy join code"
+              >
+                {copiedJoinCode ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+              </button>
             </div>
           )}
 
           <button
-            onClick={() => setIsAddModalOpen(true)}
-            className="flex items-center space-x-2 bg-white text-indigo-700 hover:bg-indigo-50 px-4 py-2.5 rounded-xl font-bold shadow-md transition-all text-sm whitespace-nowrap"
+            type="button"
+            onClick={openAddModal}
+            className="flex items-center justify-center space-x-2 bg-white text-indigo-700 hover:bg-indigo-50 px-4 py-2.5 rounded-xl font-bold shadow-md transition-all text-sm whitespace-nowrap w-full sm:w-auto"
           >
             <UserPlus className="w-4 h-4" />
-            <span className="hidden sm:inline">Add Member</span>
+            <span>Add Member</span>
           </button>
         </div>
       </div>
 
       {/* Member Cards Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
         {members.map((member) => {
           const isAdmin = member.role === 'admin';
-          const isCurrentlyActive = member.intervals?.some(i => !i.leftAt) ?? true;
+          const isCreator = trip?.creatorUid && member.uid === trip.creatorUid;
+          const isCurrentUserCard = Boolean(currentUser && member.uid === currentUser.uid);
+          const hasUserLeftTrip = Boolean(member.uid && Array.isArray(trip?.leftUids) && trip.leftUids.includes(member.uid));
+          const entryExit = getMemberEntryExit(member);
+          const displayJoinedMs = entryExit.joinedAt
+            ? clampTimestampToBounds(new Date(entryExit.joinedAt).getTime(), tripBounds)
+            : tripBounds.minEntryMs;
+          const isCurrentlyActive = !entryExit.leftAt && !hasUserLeftTrip;
+          const bgColor = isValidCssColor(member.avatarColor) ? member.avatarColor : '#3b82f6';
+          const photoUrl = member.photoURL || (typeof member.avatarColor === 'string' && member.avatarColor.startsWith('http') ? member.avatarColor : null);
 
           return (
-            <div key={member.id} className="bg-white rounded-2xl border border-gray-200 p-6 shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between">
-              
+            <div key={member.id} className="bg-white rounded-2xl border border-gray-200 p-4 sm:p-6 shadow-sm hover:shadow-md transition-shadow flex flex-col justify-between">
               <div>
-                <div className="flex justify-between items-start mb-4">
-                  <div className="flex items-center space-x-3">
+                <div className="flex flex-wrap justify-between items-start gap-2 mb-4">
+                  <div className="flex items-center space-x-3 min-w-0 flex-1">
                     <div
-                      className="w-12 h-12 rounded-2xl flex items-center justify-center text-white font-bold text-lg shadow-sm"
-                      style={{ backgroundColor: member.avatarColor || '#3b82f6' }}
+                      className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl flex items-center justify-center text-white font-bold text-lg shadow-sm overflow-hidden flex-shrink-0"
+                      style={{ backgroundColor: bgColor }}
                     >
-                      {member.name.charAt(0).toUpperCase()}
+                      {photoUrl ? (
+                        <img src={photoUrl} alt={member.name} className="w-full h-full object-cover" />
+                      ) : (
+                        member.name.charAt(0).toUpperCase()
+                      )}
                     </div>
-                    <div>
-                      <h3 className="text-lg font-bold text-gray-900 flex items-center space-x-2">
-                        <span>{member.name}</span>
+                    <div className="min-w-0 flex-1">
+                      <h3 className="text-base sm:text-lg font-bold text-gray-900 flex items-center flex-wrap gap-1.5">
+                        <span className="truncate">{member.name}</span>
                         {isAdmin && (
-                          <span className="flex items-center space-x-1 text-xs bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full font-semibold border border-amber-200">
+                          <span className="inline-flex items-center space-x-1 text-[11px] bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full font-semibold border border-amber-200 flex-shrink-0">
                             <Shield className="w-3 h-3" />
                             <span>Admin</span>
                           </span>
                         )}
                       </h3>
-                      <p className="text-xs text-gray-500">{member.email || 'No email provided'}</p>
+                      <p className="text-xs text-gray-500 truncate">{member.email || 'No email provided'}</p>
                     </div>
                   </div>
 
                   {/* Status Badge */}
-                  <span className={`px-2.5 py-1 rounded-full text-xs font-semibold flex items-center space-x-1 ${
+                  <span className={`px-2.5 py-1 rounded-full text-[11px] sm:text-xs font-semibold flex items-center space-x-1 flex-shrink-0 ${
                     isCurrentlyActive ? 'bg-emerald-100 text-emerald-800 border border-emerald-200' : 'bg-rose-100 text-rose-800 border border-rose-200'
                   }`}>
                     <span className={`w-2 h-2 rounded-full ${isCurrentlyActive ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`}></span>
-                    <span>{isCurrentlyActive ? 'Active in Trip' : 'Currently Left'}</span>
+                    <span>{isCurrentlyActive ? 'Active' : 'Left'}</span>
                   </span>
                 </div>
 
-                {/* Intervals List */}
+                {/* Entry & Exit Summary */}
                 <div className="mb-4 bg-gray-50 rounded-xl p-3 border border-gray-100">
-                  <div className="text-xs font-semibold text-gray-700 uppercase mb-2 flex items-center justify-between">
-                    <span>Presence Intervals ({member.intervals?.length || 0})</span>
+                  <div className="text-xs font-semibold text-gray-700 uppercase mb-2 flex items-center justify-between gap-2">
+                    <span>Entry &amp; Exit Time</span>
                     <button
-                      onClick={() => openIntervalModal(member)}
-                      className="text-blue-600 hover:text-blue-700 font-bold underline flex items-center space-x-1"
+                      type="button"
+                      onClick={() => openDatesModal(member)}
+                      className="text-blue-600 hover:text-blue-700 font-bold underline flex items-center space-x-1 flex-shrink-0"
                     >
                       <Edit2 className="w-3 h-3" />
-                      <span>Manage Intervals</span>
+                      <span>Edit</span>
                     </button>
                   </div>
-                  <div className="space-y-1.5 text-xs text-gray-600">
-                    {member.intervals?.map((interval, i) => (
-                      <div key={interval.intervalId || i} className="flex justify-between items-center bg-white px-2.5 py-1.5 rounded-lg border border-gray-200">
-                        <span className="font-medium text-gray-800">Trip Stay #{i + 1}</span>
-                        <span>
-                          {new Date(interval.joinedAt).toLocaleDateString([], { month: 'short', day: 'numeric' })} ➔{' '}
-                          {interval.leftAt ? new Date(interval.leftAt).toLocaleDateString([], { month: 'short', day: 'numeric' }) : <strong className="text-emerald-600 font-bold">Present (Active)</strong>}
-                        </span>
-                      </div>
-                    ))}
+                  <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-1 bg-white px-2.5 py-2 rounded-lg border border-gray-200 text-xs text-gray-600">
+                    <span>
+                      Entry:{' '}
+                      <strong className="text-gray-900">
+                        {displayJoinedMs !== null
+                          ? new Date(displayJoinedMs).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+                          : 'Trip Start'}
+                      </strong>
+                    </span>
+                    <span>
+                      Exit:{' '}
+                      {entryExit.leftAt ? (
+                        <strong className="text-gray-900">
+                          {new Date(
+                            clampTimestampToBounds(new Date(entryExit.leftAt).getTime(), tripBounds) ?? new Date(entryExit.leftAt).getTime()
+                          ).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                        </strong>
+                      ) : tripBounds.maxExitIso ? (
+                        <strong className="text-emerald-600 font-bold">
+                          Until {new Date(tripBounds.maxExitIso).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                        </strong>
+                      ) : (
+                        <strong className="text-emerald-600 font-bold">Present (Active)</strong>
+                      )}
+                    </span>
                   </div>
                 </div>
-
               </div>
 
               {/* Footer Actions */}
-              <div className="flex justify-between items-center pt-4 border-t border-gray-100 text-xs">
-                <button
-                  onClick={() => toggleRole(member)}
-                  className="text-gray-600 hover:text-indigo-600 font-medium flex items-center space-x-1"
-                >
-                  <Shield className="w-3.5 h-3.5" />
-                  <span>Toggle Role ({isAdmin ? 'Make Member' : 'Make Admin'})</span>
-                </button>
+              <div className="flex flex-wrap justify-between items-center gap-2 pt-3 border-t border-gray-100 text-xs">
+                <div className="flex items-center space-x-3">
+                  {isCurrentAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => toggleRole(member)}
+                      className="text-gray-600 hover:text-indigo-600 font-medium flex items-center space-x-1 py-1"
+                    >
+                      <Shield className="w-3.5 h-3.5" />
+                      <span>{isAdmin ? 'Make Member' : 'Make Admin'}</span>
+                    </button>
+                  )}
+
+                  {isCurrentAdmin && !isCreator && onDeleteMember && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteMember(member)}
+                      className="text-gray-500 hover:text-red-600 font-medium flex items-center space-x-1 py-1"
+                      aria-label={`Remove ${member.name}`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Remove</span>
+                    </button>
+                  )}
+
+                  {isCurrentUserCard && !hasUserLeftTrip && onLeaveTrip && (
+                    <button
+                      type="button"
+                      onClick={() => onLeaveTrip(trip.id)}
+                      className="text-amber-700 hover:text-amber-800 font-medium flex items-center space-x-1 py-1"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span>Leave Early</span>
+                    </button>
+                  )}
+                </div>
 
                 <button
-                  onClick={() => openIntervalModal(member)}
+                  type="button"
+                  onClick={() => openDatesModal(member)}
                   className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg font-semibold transition-colors"
                 >
-                  Edit Join/Leave Dates
+                  Edit Entry / Exit
                 </button>
               </div>
-
             </div>
           );
         })}
@@ -278,9 +414,28 @@ export default function MemberManager({ trip, members, onAddMember, onUpdateMemb
 
       {/* Add Member Modal */}
       {isAddModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-2 sm:p-4">
-          <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-4 sm:p-6 animate-in fade-in zoom-in duration-200 max-h-[90vh] overflow-y-auto sm:max-h-[calc(100vh-2rem)]">
-            <h2 className="text-xl font-bold text-gray-900 mb-4">Add Trip Member</h2>
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-3 sm:p-4"
+          onClick={handleCloseAddModal}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Add Trip Member"
+        >
+          <div
+            className="bg-white rounded-2xl shadow-xl max-w-md w-full p-4 sm:p-6 max-h-[90vh] overflow-y-auto relative"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              disabled={isAddingMember}
+              onClick={handleCloseAddModal}
+              aria-label="Close modal"
+              className="absolute top-3.5 right-3.5 text-gray-400 hover:text-gray-600 p-1.5 rounded-lg disabled:opacity-50"
+            >
+              <X className="w-5 h-5" />
+            </button>
+
+            <h2 className="text-lg sm:text-xl font-bold text-gray-900 mb-4 pr-8">Add Trip Member</h2>
 
             <form onSubmit={handleAddMemberSubmit} className="space-y-4">
               <div>
@@ -291,7 +446,7 @@ export default function MemberManager({ trip, members, onAddMember, onUpdateMemb
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   placeholder="e.g. Riya Sharma"
-                  className="w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+                  className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:outline-none text-sm"
                 />
               </div>
 
@@ -302,7 +457,7 @@ export default function MemberManager({ trip, members, onAddMember, onUpdateMemb
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="riya@example.com"
-                  className="w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+                  className="w-full px-3.5 py-2.5 border border-gray-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:outline-none text-sm"
                 />
               </div>
 
@@ -311,7 +466,7 @@ export default function MemberManager({ trip, members, onAddMember, onUpdateMemb
                 <select
                   value={role}
                   onChange={(e) => setRole(e.target.value)}
-                  className="w-full px-3 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:outline-none bg-white"
+                  className="w-full px-3 py-2.5 border border-gray-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:outline-none bg-white text-sm"
                 >
                   <option value="member">Member</option>
                   <option value="admin">Trip Admin</option>
@@ -319,29 +474,31 @@ export default function MemberManager({ trip, members, onAddMember, onUpdateMemb
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Initial Join Date & Time</label>
+                <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Entry Date &amp; Time</label>
                 <input
                   type="datetime-local"
                   required
+                  min={minInputBound}
+                  max={maxInputBound}
                   value={joinedAt}
                   onChange={(e) => setJoinedAt(e.target.value)}
                   className="w-full px-3 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:outline-none text-sm"
                 />
               </div>
 
-              <div className="flex justify-end space-x-3 pt-4 border-t border-gray-100">
+              <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 sm:gap-3 pt-4 border-t border-gray-100">
                 <button
                   type="button"
                   disabled={isAddingMember}
-                  onClick={() => setIsAddModalOpen(false)}
-                  className="px-4 py-2 text-gray-700 hover:bg-gray-100 rounded-xl text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+                  onClick={handleCloseAddModal}
+                  className="w-full sm:w-auto px-4 py-2.5 sm:py-2 text-gray-700 hover:bg-gray-100 rounded-xl text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={isAddingMember}
-                  className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-semibold shadow-md disabled:opacity-60 disabled:cursor-not-allowed"
+                  className="w-full sm:w-auto px-5 py-2.5 sm:py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-semibold shadow-md disabled:opacity-60 disabled:cursor-not-allowed"
                 >
                   {isAddingMember ? 'Adding...' : 'Add Member'}
                 </button>
@@ -351,98 +508,95 @@ export default function MemberManager({ trip, members, onAddMember, onUpdateMemb
         </div>
       )}
 
-      {/* Edit Intervals Modal (Multi-Join/Leave Support) */}
+      {/* Edit Single Entry & Exit Time Modal */}
       {editingMember && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-2 sm:p-4">
-          <div className="bg-white rounded-2xl shadow-xl max-w-xl w-full p-4 sm:p-6 animate-in fade-in zoom-in duration-200 max-h-[90vh] overflow-y-auto sm:max-h-[calc(100vh-2rem)]">
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-4">
-              <div>
-                <h2 className="text-xl font-bold text-gray-900">Manage Presence Intervals</h2>
-                <p className="text-xs text-gray-500">Allow {editingMember.name} to join and leave multiple times.</p>
-              </div>
-              <button
-                type="button"
-                onClick={addInterval}
-                className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-xl text-xs font-bold flex items-center space-x-1 whitespace-nowrap"
-              >
-                <UserPlus className="w-3.5 h-3.5" />
-                <span>Add Stay Period</span>
-              </button>
-            </div>
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-3 sm:p-4"
+          onClick={handleCloseDatesModal}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Edit Entry and Exit Time"
+        >
+          <div
+            className="bg-white rounded-2xl shadow-xl max-w-md w-full p-4 sm:p-6 max-h-[90vh] overflow-y-auto relative"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              disabled={isSavingDates}
+              onClick={handleCloseDatesModal}
+              aria-label="Close modal"
+              className="absolute top-3.5 right-3.5 text-gray-400 hover:text-gray-600 p-1.5 rounded-lg disabled:opacity-50"
+            >
+              <X className="w-5 h-5" />
+            </button>
 
-            <div className="space-y-4 max-h-[60vh] overflow-y-auto pr-1">
-              {intervals.map((interval, idx) => (
-                <div key={interval.intervalId || idx} className="bg-gray-50 rounded-xl p-4 border border-gray-200 space-y-3">
-                  <div className="flex justify-between items-center">
-                    <span className="text-xs font-bold text-gray-700 uppercase">Period #{idx + 1}</span>
+            <h2 className="text-lg sm:text-xl font-bold text-gray-900 mb-1 pr-8">Edit Entry &amp; Exit Time</h2>
+            <p className="text-xs text-gray-500 mb-4">
+              Must stay within trip bounds ({tripBounds.minEntryIso ? new Date(tripBounds.minEntryIso).toLocaleDateString() : 'start'} – {tripBounds.maxExitIso ? new Date(tripBounds.maxExitIso).toLocaleDateString() : 'end'}).
+            </p>
+
+            <form onSubmit={saveEntryExitDates} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Entry Date &amp; Time</label>
+                <input
+                  type="datetime-local"
+                  required
+                  min={minInputBound}
+                  max={maxInputBound}
+                  value={editJoinedAt}
+                  onChange={(e) => setEditJoinedAt(e.target.value)}
+                  className="w-full px-3 py-2 border border-gray-300 rounded-xl text-sm bg-white focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">
+                  Exit Date &amp; Time (Empty = Until trip end)
+                </label>
+                <div className="flex space-x-2">
+                  <input
+                    type="datetime-local"
+                    min={editJoinedAt || minInputBound}
+                    max={maxInputBound}
+                    value={editLeftAt}
+                    onChange={(e) => setEditLeftAt(e.target.value)}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-xl text-sm bg-white min-w-0 focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+                  />
+                  {editLeftAt && (
                     <button
                       type="button"
-                      onClick={() => removeInterval(idx)}
-                      className="text-red-600 hover:text-red-700 text-xs font-semibold flex items-center space-x-1"
+                      onClick={() => setEditLeftAt('')}
+                      className="px-3 py-2 bg-emerald-100 text-emerald-800 rounded-xl text-xs font-bold whitespace-nowrap hover:bg-emerald-200 flex-shrink-0"
+                      title="Stay until trip end"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      <span>Remove</span>
+                      Trip End
                     </button>
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-600 mb-1">Joined At</label>
-                      <input
-                        type="datetime-local"
-                        value={interval.joinedAt ? interval.joinedAt.slice(0, 16) : ''}
-                        onChange={(e) => updateIntervalField(idx, 'joinedAt', e.target.value ? new Date(e.target.value).toISOString() : '')}
-                        className="w-full px-3 py-1.5 border border-gray-300 rounded-lg text-xs bg-white"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-gray-600 mb-1">Left At (Leave empty if active)</label>
-                      <div className="flex space-x-2">
-                        <input
-                          type="datetime-local"
-                          value={interval.leftAt ? interval.leftAt.slice(0, 16) : ''}
-                          onChange={(e) => updateIntervalField(idx, 'leftAt', e.target.value ? new Date(e.target.value).toISOString() : null)}
-                          className="w-full px-3 py-1.5 border border-gray-300 rounded-lg text-xs bg-white"
-                        />
-                        {interval.leftAt && (
-                          <button
-                            type="button"
-                            onClick={() => updateIntervalField(idx, 'leftAt', null)}
-                            className="px-2 py-1 bg-emerald-100 text-emerald-800 rounded-lg text-xs font-bold whitespace-nowrap hover:bg-emerald-200 flex-shrink-0"
-                            title="Set as currently active"
-                          >
-                            Active
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  </div>
+                  )}
                 </div>
-              ))}
-            </div>
+              </div>
 
-            <div className="flex justify-end space-x-3 pt-4 border-t border-gray-100 mt-4">
-              <button
-                type="button"
-                disabled={isSavingIntervals}
-                onClick={() => setEditingMember(null)}
-                className="px-4 py-2 text-gray-700 hover:bg-gray-100 rounded-xl text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                disabled={isSavingIntervals}
-                onClick={saveIntervals}
-                className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-semibold shadow-md disabled:opacity-60 disabled:cursor-not-allowed"
-              >
-                {isSavingIntervals ? 'Saving...' : 'Save Intervals'}
-              </button>
-            </div>
+              <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 sm:gap-3 pt-4 border-t border-gray-100">
+                <button
+                  type="button"
+                  disabled={isSavingDates}
+                  onClick={handleCloseDatesModal}
+                  className="w-full sm:w-auto px-4 py-2.5 sm:py-2 text-gray-700 hover:bg-gray-100 rounded-xl text-sm font-medium disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingDates}
+                  className="w-full sm:w-auto px-5 py-2.5 sm:py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-sm font-semibold shadow-md disabled:opacity-60 disabled:cursor-not-allowed"
+                >
+                  {isSavingDates ? 'Saving...' : 'Save Dates'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}
-
     </div>
   );
 }

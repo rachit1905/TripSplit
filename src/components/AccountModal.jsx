@@ -3,10 +3,11 @@ import { LogIn, UserPlus, LogOut, AlertCircle, CheckCircle2, X } from 'lucide-re
 import { auth, createUserWithEmailAndPassword, signInWithEmailAndPassword, updateProfile, signInWithPopup, GoogleAuthProvider, sendEmailVerification, signOut } from '../firebase/config';
 import { useToast } from '../context/ToastContext';
 
-export default function AccountModal({ 
-  isOpen, 
-  onClose, 
-  user 
+export default function AccountModal({
+  isOpen,
+  onClose,
+  user,
+  pendingJoinCode = ''
 }) {
   const { showToast } = useToast();
   const [authEmail, setAuthEmail] = useState('');
@@ -29,6 +30,16 @@ export default function AccountModal({
       setIsSignUp(true);
     }
   }, [isOpen]);
+
+  // Close on Escape
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
@@ -95,12 +106,22 @@ export default function AccountModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-2 sm:p-4">
-      <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-4 sm:p-6 animate-in fade-in zoom-in duration-200 relative max-h-[90vh] overflow-y-auto sm:max-h-[calc(100vh-2rem)]">
-        
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-3 sm:p-4"
+      onClick={onClose}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Account modal"
+    >
+      <div
+        className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-4 sm:p-6 relative max-h-[90vh] overflow-y-auto"
+        onClick={(e) => e.stopPropagation()}
+      >
         <button
+          type="button"
           onClick={onClose}
-          className="absolute top-4 right-4 text-gray-400 hover:text-gray-600 p-1 rounded-lg"
+          aria-label="Close account modal"
+          className="absolute top-3.5 right-3.5 text-gray-400 hover:text-gray-600 p-1.5 rounded-lg"
         >
           <X className="w-5 h-5" />
         </button>
@@ -169,8 +190,20 @@ export default function AccountModal({
                 <LogIn className="w-5 h-5 sm:w-6 sm:h-6" />
               </div>
               <h3 className="font-bold text-gray-900 text-lg sm:text-xl">{isSignUp ? 'Create Account' : 'Welcome Back'}</h3>
-              <p className="text-xs sm:text-sm text-gray-500">{isSignUp ? 'Join TripSplit to start planning with friends.' : 'Log in to access your planned trips.'}</p>
+              <p className="text-xs sm:text-sm text-gray-500">
+                {pendingJoinCode
+                  ? `Sign in or create an account to join trip ${pendingJoinCode}.`
+                  : isSignUp
+                    ? 'Join TripSplit to start planning with friends.'
+                    : 'Log in to access your planned trips.'}
+              </p>
             </div>
+
+            {pendingJoinCode && (
+              <div className="p-3 bg-indigo-50 border border-indigo-200 rounded-xl text-xs text-indigo-800 font-semibold text-center">
+                Invite Code Ready: <span className="font-mono font-bold">{pendingJoinCode}</span>
+              </div>
+            )}
 
             <button
               onClick={handleGoogleSignIn}

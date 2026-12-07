@@ -1,3 +1,5 @@
+import { toLocalDateKey } from './date.js';
+
 /**
  * Calculates exact share breakdown with cent/paise rounding preservation.
  * @param {number} totalAmount 
@@ -10,8 +12,10 @@ export function calculateSplits(totalAmount, participantIds, splitType = 'equal'
   if (count === 0 || totalAmount <= 0) return result;
 
   if (splitType === 'exact') {
-    // Return provided exact amounts
-    return exactAmounts;
+    participantIds.forEach((id) => {
+      result[id] = Number((Number(exactAmounts?.[id]) || 0).toFixed(2));
+    });
+    return result;
   }
 
   // Equal split with precise rounding
@@ -65,9 +69,9 @@ export function computeTripSummary(members, expenses) {
       categoryTotals.other += amount;
     }
 
-    // Day-wise grouping (YYYY-MM-DD)
-    const dateStr = exp.dateTimestamp ? new Date(exp.dateTimestamp).toISOString().split('T')[0] : '2026-03-01';
-    dayWiseSpend[dateStr] = (dayWiseSpend[dateStr] || 0) + amount;
+    // Day-wise grouping in local date (YYYY-MM-DD)
+    const dateStr = exp.dateTimestamp ? toLocalDateKey(exp.dateTimestamp) : toLocalDateKey(new Date());
+    dayWiseSpend[dateStr] = Number(((dayWiseSpend[dateStr] || 0) + amount).toFixed(2));
 
     // Who paid
     if (memberMap[exp.paidById]) {
@@ -88,6 +92,8 @@ export function computeTripSummary(members, expenses) {
 
   // Calculate Net Balances
   Object.values(memberMap).forEach(m => {
+    m.totalPaid = Number(m.totalPaid.toFixed(2));
+    m.totalConsumed = Number(m.totalConsumed.toFixed(2));
     m.netBalance = Number((m.totalPaid - m.totalConsumed).toFixed(2));
   });
 
@@ -138,11 +144,30 @@ export function computeTripSummary(members, expenses) {
   const perPersonSpend = members.length > 0 ? totalTripCost / members.length : 0;
 
   return {
-    totalTripCost,
-    perPersonSpend,
+    totalTripCost: Number(totalTripCost.toFixed(2)),
+    perPersonSpend: Number(perPersonSpend.toFixed(2)),
     categoryTotals,
     dayWiseSpend: Object.entries(dayWiseSpend).sort((a, b) => a[0].localeCompare(b[0])).map(([date, amount]) => ({ date, amount })),
     memberSummaries: Object.values(memberMap),
     settlementPlan: transactions
   };
+}
+
+/**
+ * Generates a deterministic Firestore-safe key for a settlement transfer.
+ */
+export function getTransactionKey(tx) {
+  const safeFrom = String(tx.fromId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+  const safeTo = String(tx.toId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+  const cents = Math.round((Number(tx.amount) || 0) * 100);
+  return `${safeFrom}__${safeTo}__${cents}`;
+}
+
+/**
+ * Returns true if every pending settlement transaction in the trip has been marked settled.
+ */
+export function areAllSettlementsDone(members, expenses, settlements = {}) {
+  const { settlementPlan } = computeTripSummary(members || [], expenses || []);
+  if (settlementPlan.length === 0) return true;
+  return settlementPlan.every((tx) => Boolean(settlements?.[getTransactionKey(tx)]));
 }

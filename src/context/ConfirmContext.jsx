@@ -1,43 +1,89 @@
-import React, { createContext, useContext, useState, useCallback } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from 'react';
 
 const ConfirmContext = createContext(null);
 
 export function ConfirmProvider({ children }) {
   const [confirm, setConfirm] = useState(null);
+  const [isProcessing, setIsProcessing] = useState(false);
+  const processingRef = useRef(false);
 
-  const requestConfirm = useCallback((message, onConfirm) => {
-    setConfirm({ message, onConfirm });
+  const requestConfirm = useCallback((message, onConfirm, options = {}) => {
+    setConfirm({
+      message,
+      onConfirm,
+      title: options.title || 'Confirm Action',
+      confirmText: options.confirmText || 'Confirm',
+      cancelText: options.cancelText || 'Cancel',
+      variant: options.variant || 'danger'
+    });
   }, []);
 
   const handleClose = useCallback(() => {
+    if (processingRef.current) return;
     setConfirm(null);
   }, []);
 
-  const handleConfirm = useCallback(() => {
-    if (confirm) confirm.onConfirm();
-    setConfirm(null);
+  const handleConfirm = useCallback(async () => {
+    if (!confirm || processingRef.current) return;
+    processingRef.current = true;
+    setIsProcessing(true);
+    try {
+      await confirm.onConfirm();
+      setConfirm(null);
+    } finally {
+      processingRef.current = false;
+      setIsProcessing(false);
+    }
   }, [confirm]);
+
+  useEffect(() => {
+    if (!confirm) return;
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') handleClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [confirm, handleClose]);
+
+  const confirmBtnClass = confirm?.variant === 'primary'
+    ? 'bg-blue-600 hover:bg-blue-700 text-white'
+    : 'bg-red-600 hover:bg-red-700 text-white';
 
   return (
     <ConfirmContext.Provider value={{ requestConfirm }}>
       {children}
       {confirm && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-6 animate-in fade-in zoom-in duration-200">
-            <h3 className="text-lg font-bold text-gray-900 mb-4">Confirm Action</h3>
-            <p className="text-gray-600 mb-6 text-sm">{confirm.message}</p>
-            <div className="flex justify-end space-x-3">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+          onClick={handleClose}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="confirm-dialog-title"
+        >
+          <div
+            className="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-5 sm:p-6 transition-all"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 id="confirm-dialog-title" className="text-lg font-bold text-gray-900 mb-2">
+              {confirm.title}
+            </h3>
+            <p className="text-gray-600 mb-6 text-sm leading-relaxed">{confirm.message}</p>
+            <div className="flex flex-col-reverse sm:flex-row justify-end gap-2 sm:gap-3">
               <button
+                type="button"
+                disabled={isProcessing}
                 onClick={handleClose}
-                className="px-4 py-2 rounded-xl text-sm font-bold text-gray-600 hover:bg-gray-100"
+                className="w-full sm:w-auto px-4 py-2.5 sm:py-2 rounded-xl text-sm font-bold text-gray-600 hover:bg-gray-100 disabled:opacity-50"
               >
-                Cancel
+                {confirm.cancelText}
               </button>
               <button
+                type="button"
+                disabled={isProcessing}
                 onClick={handleConfirm}
-                className="px-4 py-2 rounded-xl text-sm font-bold bg-red-600 text-white hover:bg-red-700"
+                className={`w-full sm:w-auto px-4 py-2.5 sm:py-2 rounded-xl text-sm font-bold transition-colors disabled:opacity-60 ${confirmBtnClass}`}
               >
-                Confirm
+                {isProcessing ? 'Please wait...' : confirm.confirmText}
               </button>
             </div>
           </div>

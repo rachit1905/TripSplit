@@ -16,9 +16,8 @@ export const defaultDemoMembers = [
     email: "aman@example.com",
     role: "admin",
     avatarColor: "#2563eb",
-    intervals: [
-      { intervalId: "int_1", joinedAt: "2026-03-01T08:00:00Z", leftAt: null }
-    ]
+    joinedAt: "2026-03-01T08:00:00Z",
+    leftAt: null
   },
   {
     id: "user_riya",
@@ -26,9 +25,8 @@ export const defaultDemoMembers = [
     email: "riya@example.com",
     role: "member",
     avatarColor: "#db2777",
-    intervals: [
-      { intervalId: "int_1", joinedAt: "2026-03-01T08:00:00Z", leftAt: null }
-    ]
+    joinedAt: "2026-03-01T08:00:00Z",
+    leftAt: null
   },
   {
     id: "user_karan",
@@ -36,9 +34,8 @@ export const defaultDemoMembers = [
     email: "karan@example.com",
     role: "member",
     avatarColor: "#16a34a",
-    intervals: [
-      { intervalId: "int_1", joinedAt: "2026-03-01T08:00:00Z", leftAt: null }
-    ]
+    joinedAt: "2026-03-01T08:00:00Z",
+    leftAt: null
   },
   {
     id: "user_neha",
@@ -46,9 +43,8 @@ export const defaultDemoMembers = [
     email: "neha@example.com",
     role: "member",
     avatarColor: "#9333ea",
-    intervals: [
-      { intervalId: "int_1", joinedAt: "2026-03-04T10:00:00Z", leftAt: null } // joined on Day 4
-    ]
+    joinedAt: "2026-03-04T10:00:00Z", // joined on Day 4
+    leftAt: null
   }
 ];
 
@@ -58,8 +54,6 @@ export const defaultDemoStops = [
     name: "Delhi (Origin)",
     order: 0,
     arrivalTime: "2026-03-01T08:00",
-    departureTime: "2026-03-01T10:00",
-    durationStay: "2 Hours",
     travelModeToNext: "train",
     notes: "Gathering at New Delhi Railway Station."
   },
@@ -68,8 +62,6 @@ export const defaultDemoStops = [
     name: "Jaipur",
     order: 1,
     arrivalTime: "2026-03-01T14:00",
-    departureTime: "2026-03-03T09:00",
-    durationStay: "2 Days",
     travelModeToNext: "cab",
     notes: "Amber Fort, Hawa Mahal, and local bazaars."
   },
@@ -78,8 +70,6 @@ export const defaultDemoStops = [
     name: "Ajmer",
     order: 2,
     arrivalTime: "2026-03-03T11:00",
-    departureTime: "2026-03-03T15:00",
-    durationStay: "4 Hours",
     travelModeToNext: "bus",
     notes: "Added mid-trip by group vote! Visiting Ajmer Sharif Dargah."
   },
@@ -88,8 +78,6 @@ export const defaultDemoStops = [
     name: "Pushkar",
     order: 3,
     arrivalTime: "2026-03-03T16:00",
-    departureTime: "2026-03-05T10:00",
-    durationStay: "2 Days",
     travelModeToNext: "bus",
     notes: "Pushkar Lake sunset and Brahma Temple."
   },
@@ -98,8 +86,6 @@ export const defaultDemoStops = [
     name: "Udaipur (Destination)",
     order: 4,
     arrivalTime: "2026-03-05T15:00",
-    departureTime: "2026-03-06T18:00",
-    durationStay: "1 Day",
     travelModeToNext: null,
     notes: "City Palace boat ride and farewell dinner."
   }

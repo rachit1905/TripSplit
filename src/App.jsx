@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { auth, onAuthStateChanged, signOut } from './firebase/config';
-import { Compass, Users, Sparkles, MapPin, ArrowRight, AlertCircle, CheckCircle2, Calendar, Lock } from 'lucide-react';
+import { Compass, Users, Sparkles, AlertCircle } from 'lucide-react';
 import Navbar from './components/Navbar';
 import RouteManager from './components/RouteManager';
 import ExpenseTracker from './components/ExpenseTracker';
@@ -10,9 +10,29 @@ import JoinTripModal from './components/JoinTripModal';
 import AccountModal from './components/AccountModal';
 import LandingPage from './components/LandingPage';
 import { dbService } from './services/db';
-import { defaultDemoTrip, defaultDemoStops, defaultDemoExpenses } from './utils/demoData';
+import { defaultDemoTrip, defaultDemoMembers, defaultDemoStops, defaultDemoExpenses } from './utils/demoData';
+import { areAllSettlementsDone } from './utils/settlement';
+import { toLocalDateTimeInput } from './utils/date';
+import { getMemberEntryExit, getTripTimeBounds, hasTripEnded, clampTimestampToBounds, clampMemberDatesToBounds } from './utils/presence';
 import { ToastProvider, useToast } from './context/ToastContext';
 import { ConfirmProvider, useConfirm } from './context/ConfirmContext';
+
+const PENDING_JOIN_STORAGE_KEY = 'tripsplit_pending_join_code';
+
+function getInitialPendingJoinCode() {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const fromUrl = params.get('join');
+    if (fromUrl && fromUrl.trim()) {
+      const normalized = fromUrl.trim().toUpperCase();
+      localStorage.setItem(PENDING_JOIN_STORAGE_KEY, normalized);
+      return normalized;
+    }
+    return localStorage.getItem(PENDING_JOIN_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
 
 function AppContent() {
   const [user, setUser] = useState(null);
@@ -22,205 +42,284 @@ function AppContent() {
   const [stops, setStops] = useState([]);
   const [expenses, setExpenses] = useState([]);
   const [members, setMembers] = useState([]);
+  const [settlements, setSettlements] = useState({});
   const [currentTab, setCurrentTab] = useState('route');
   const [isJoinModalOpen, setIsJoinModalOpen] = useState(false);
   const [joinModalActiveTab, setJoinModalActiveTab] = useState('join');
+  const [editingTrip, setEditingTrip] = useState(null);
+  const [initialJoinCode, setInitialJoinCode] = useState(() => getInitialPendingJoinCode());
   const [isAccountModalOpen, setIsAccountModalOpen] = useState(false);
   const [dataLoaded, setDataLoaded] = useState(false);
-  const [showUnverifiedBanner, setShowUnverifiedBanner] = useState(false);
-  
+  const [tripsLoaded, setTripsLoaded] = useState(false);
+  const [initialTripReady, setInitialTripReady] = useState(false);
+
   // Track created and joined trips to show in user's trip list
   const [userTrips, setUserTrips] = useState([]);
+  const [tripStatusMap, setTripStatusMap] = useState({});
   const tripsRef = useRef(new Set());
-  const memberTripIdsRef = useRef(new Set());
   const currentTripIdRef = useRef(currentTripId);
   currentTripIdRef.current = currentTripId;
+  const promptedLoggedOutInviteRef = useRef(false);
+  const promptedSignedInInviteRef = useRef(false);
 
   const { showToast } = useToast();
   const { requestConfirm } = useConfirm();
 
   const isUserVerified = user?.emailVerified || user?.providerData?.some(p => p.providerId === 'google.com');
+  const isCurrentAdmin = Boolean(
+    user && (trip?.creatorUid === user.uid || members.find(m => m.uid === user.uid)?.role === 'admin')
+  );
 
-  const isTripForUser = useCallback((tripDoc, uid) => {
-    if (!tripDoc || !uid) return false;
-    return (
-      tripDoc.creatorUid === uid ||
-      (Array.isArray(tripDoc.memberUids) && tripDoc.memberUids.includes(uid)) ||
-      (Array.isArray(tripDoc.members) && tripDoc.members.some(m => m.uid === uid)) ||
-      memberTripIdsRef.current.has(tripDoc.id)
-    );
+  const clearPendingJoinCode = () => {
+    try {
+      localStorage.removeItem(PENDING_JOIN_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+    setInitialJoinCode('');
+  };
+
+  // Strip ?join=CODE from the browser URL once captured
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.has('join')) {
+      const cleanUrl = `${window.location.pathname}${window.location.hash || ''}`;
+      window.history.replaceState({}, '', cleanUrl);
+    }
   }, []);
 
-  // Init trips list for authenticated users
+  // Prompt logged-out visitors arriving via an invite link to sign in / sign up
+  useEffect(() => {
+    if (!authLoading && !user && initialJoinCode && !promptedLoggedOutInviteRef.current) {
+      promptedLoggedOutInviteRef.current = true;
+      setIsAccountModalOpen(true);
+    }
+  }, [authLoading, user, initialJoinCode]);
+
+  // Open join modal automatically once user is signed in & verified with an invite code
+  useEffect(() => {
+    if (user && initialTripReady && initialJoinCode) {
+      if (isUserVerified) {
+        setEditingTrip(null);
+        setJoinModalActiveTab('join');
+        setIsJoinModalOpen(true);
+      } else if (!promptedSignedInInviteRef.current) {
+        promptedSignedInInviteRef.current = true;
+        showToast(`Verify your email to join trip ${initialJoinCode}.`, 'warning');
+        setIsAccountModalOpen(true);
+      }
+    }
+  }, [user, initialTripReady, isUserVerified, initialJoinCode, showToast]);
+
+  // Subscribe to user's trips (created or joined)
   useEffect(() => {
     if (!user) return;
     let active = true;
+    setTripsLoaded(false);
 
-    const initializeUserTrips = async () => {
-      const docs = await dbService.getAllTrips();
-      const directTrips = [];
-      const uncheckedTrips = [];
-
-      for (const tripDoc of docs) {
-        if (isTripForUser(tripDoc, user.uid)) {
-          directTrips.push(tripDoc);
-        } else {
-          uncheckedTrips.push(tripDoc);
+    const init = async () => {
+      try {
+        const initialTrips = await dbService.getUserTrips(user.uid);
+        if (!active) return;
+        setUserTrips(initialTrips);
+        tripsRef.current = new Set(initialTrips.map(t => t.id));
+        if (initialTrips.length > 0 && !currentTripIdRef.current) {
+          setCurrentTripId(initialTrips[0].id);
         }
+      } catch (err) {
+        console.error('Failed to load user trips:', err);
+      } finally {
+        if (active) setTripsLoaded(true);
       }
+    };
+    init();
 
-      // Fallback for legacy joined trips whose membership only exists in the members subcollection
-      const subcollectionMatches = await Promise.all(
-        uncheckedTrips.map(async (tripDoc) => {
-          try {
-            const tripMembers = await dbService.getMembers(tripDoc.id);
-            if (tripMembers.some(m => m.uid === user.uid)) {
-              memberTripIdsRef.current.add(tripDoc.id);
-              dbService.addMemberUidToTrip(tripDoc.id, user.uid).catch(() => {});
-              const existingUids = Array.isArray(tripDoc.memberUids) ? tripDoc.memberUids : [];
-              return existingUids.includes(user.uid)
-                ? tripDoc
-                : { ...tripDoc, memberUids: [...existingUids, user.uid] };
-            }
-          } catch (err) {
-            console.warn('Failed to inspect trip members:', err);
-          }
-          return null;
-        })
-      );
-
+    const unsubscribe = dbService.subscribeUserTrips(user.uid, (myTrips) => {
       if (!active) return;
-
-      const myTrips = [...directTrips, ...subcollectionMatches.filter(Boolean)];
-      setUserTrips(myTrips);
-      tripsRef.current = new Set(docs.map(t => t.id));
-      if (myTrips.length > 0 && !currentTripIdRef.current) {
-        setCurrentTripId(myTrips[0].id);
-      }
-    };
-
-    initializeUserTrips();
-    return () => {
-      active = false;
-    };
-  }, [user, isTripForUser]);
-
-  // Watch for trip updates and deleted trips
-  useEffect(() => {
-    if (!user) return;
-
-    const unsubscribe = dbService.onDocumentChange('trips', (trips) => {
       const previousIds = [...tripsRef.current];
-      const currentIds = trips.map(t => t.id);
-      const deletedTripIds = previousIds.filter(id => !currentIds.includes(id));
+      const currentIds = myTrips.map(t => t.id);
+      const removedIds = previousIds.filter(id => !currentIds.includes(id));
 
-      const myTrips = trips.filter(t => isTripForUser(t, user.uid));
       setUserTrips(myTrips);
       tripsRef.current = new Set(currentIds);
 
-      if (deletedTripIds.includes(currentTripIdRef.current)) {
-        if (myTrips.length > 0) {
-          setCurrentTripId(myTrips[0].id);
-        } else {
-          setCurrentTripId(null);
+      if (currentTripIdRef.current && removedIds.includes(currentTripIdRef.current)) {
+        setCurrentTripId(myTrips.length > 0 ? myTrips[0].id : null);
+      } else if (!currentTripIdRef.current && myTrips.length > 0) {
+        setCurrentTripId(myTrips[0].id);
+      }
+
+      // Keep active trip header metadata synced when updated
+      if (currentTripIdRef.current) {
+        const updatedCurrent = myTrips.find(t => t.id === currentTripIdRef.current);
+        if (updatedCurrent) {
+          setTrip(updatedCurrent);
         }
       }
     });
-    return () => unsubscribe();
-  }, [user, isTripForUser]);
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [user]);
 
   // Auth state listener
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
       setAuthLoading(false);
-      
-      // Reset trip state on logout
+
       if (!currentUser) {
         setCurrentTripId(null);
         setTrip(null);
         setStops([]);
         setExpenses([]);
         setMembers([]);
+        setSettlements({});
         setUserTrips([]);
+        setTripStatusMap({});
         tripsRef.current.clear();
-        memberTripIdsRef.current.clear();
         setDataLoaded(false);
+        setTripsLoaded(false);
+        setInitialTripReady(false);
+      } else {
+        setInitialTripReady(false);
       }
     });
     return unsubscribe;
   }, []);
 
-  // Initialize demo data on first load if missing (only for demo trip)
-  const initializeDemoData = useCallback(async (tripId) => {
-    let existingTrip = await dbService.getTrip(tripId);
-    if (!existingTrip && tripId.startsWith('demo_')) {
-      await dbService.saveTrip(tripId, defaultDemoTrip);
-      for (const s of defaultDemoStops) {
-        await dbService.saveStop(tripId, s.id, s);
-      }
-      for (const e of defaultDemoExpenses) {
-        await dbService.saveExpense(tripId, e.id, e);
-      }
-      existingTrip = defaultDemoTrip;
+  // Wait until initial trips and first selected trip data are ready before revealing dashboard
+  useEffect(() => {
+    if (authLoading || !user) return;
+    if (tripsLoaded && (!currentTripId || dataLoaded)) {
+      setInitialTripReady(true);
     }
-    return existingTrip;
-  }, []);
+  }, [authLoading, user, tripsLoaded, currentTripId, dataLoaded]);
 
-  // Load trip data when tripId changes or user logs in
+  // Keep live settlement completion & ended status for current trip
+  useEffect(() => {
+    if (!currentTripId) return;
+    const isAllSettled = areAllSettlementsDone(members, expenses, settlements);
+    const ended = hasTripEnded(stops, trip);
+    setTripStatusMap(prev => {
+      const existing = prev[currentTripId];
+      if (existing && existing.isAllSettled === isAllSettled && existing.hasEnded === ended) {
+        return prev;
+      }
+      return { ...prev, [currentTripId]: { isAllSettled, hasEnded: ended } };
+    });
+  }, [currentTripId, trip, stops, members, expenses, settlements]);
+
+  // Compute settlement & ended status for other trips in My Trips (creator or left trips)
+  useEffect(() => {
+    if (!user || userTrips.length === 0) return;
+    let active = true;
+    const otherRelevantTrips = userTrips.filter(
+      t => t.id !== currentTripId && (t.creatorUid === user.uid || (Array.isArray(t.leftUids) && t.leftUids.includes(user.uid)))
+    );
+    if (otherRelevantTrips.length === 0) return;
+
+    Promise.all(
+      otherRelevantTrips.map(async (t) => {
+        try {
+          const [m, e, s, st] = await Promise.all([
+            dbService.getMembers(t.id),
+            dbService.getExpenses(t.id),
+            dbService.getSettlements(t.id),
+            dbService.getStops(t.id)
+          ]);
+          return [t.id, {
+            isAllSettled: areAllSettlementsDone(m, e, s),
+            hasEnded: hasTripEnded(st, t)
+          }];
+        } catch {
+          return [t.id, { isAllSettled: false, hasEnded: false }];
+        }
+      })
+    ).then((entries) => {
+      if (!active) return;
+      setTripStatusMap(prev => {
+        const next = { ...prev };
+        entries.forEach(([id, val]) => {
+          next[id] = val;
+        });
+        return next;
+      });
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [user, userTrips, currentTripId]);
+
+  // Load trip data when currentTripId changes
   useEffect(() => {
     if (!currentTripId) {
-      // Clear all trip data when no trip is selected
       setTrip(null);
       setStops([]);
       setExpenses([]);
       setMembers([]);
+      setSettlements({});
       setDataLoaded(true);
       return;
     }
-    
+
     let mounted = true;
     setDataLoaded(false);
-    setTrip(null); // Reset trip to show loader
-    
+    setTrip(null);
+
+    let unsubMembers;
+    let unsubStops;
+    let unsubExpenses;
+    let unsubSettlements;
+
     const loadTripData = async () => {
-      await initializeDemoData(currentTripId);
-      
-      const unsubMembers = dbService.subscribeMembers(currentTripId, (data) => {
-        if (mounted) setMembers(data || []);
-      });
+      try {
+        unsubMembers = dbService.subscribeMembers(currentTripId, (data) => {
+          if (mounted) setMembers(data || []);
+        });
 
-      const unsubStops = dbService.subscribeStops(currentTripId, (data) => {
-        if (mounted) setStops(data || []);
-      });
+        unsubStops = dbService.subscribeStops(currentTripId, (data) => {
+          if (mounted) setStops(data || []);
+        });
 
-      const unsubExpenses = dbService.subscribeExpenses(currentTripId, (data) => {
-        if (mounted) setExpenses(data || []);
-      });
+        unsubExpenses = dbService.subscribeExpenses(currentTripId, (data) => {
+          if (mounted) setExpenses(data || []);
+        });
 
-      const tripData = await dbService.getTrip(currentTripId);
-      if (mounted) {
-        if (tripData) {
-          setTrip(tripData);
+        unsubSettlements = dbService.subscribeSettlements(currentTripId, (data) => {
+          if (mounted) setSettlements(data || {});
+        });
+
+        const tripData = await dbService.getTrip(currentTripId);
+        if (mounted) {
+          if (tripData) {
+            setTrip(tripData);
+          }
+          setDataLoaded(true);
         }
-        setDataLoaded(true);
+      } catch (err) {
+        console.error('Failed to load trip data:', err);
+        if (mounted) {
+          setDataLoaded(true);
+          showToast('Failed to load trip details.', 'error');
+        }
       }
-
-      return () => {
-        if (unsubMembers) unsubMembers();
-        if (unsubStops) unsubStops();
-        if (unsubExpenses) unsubExpenses();
-      };
     };
 
-    const cleanup = loadTripData();
+    loadTripData();
     return () => {
       mounted = false;
-      cleanup.then(fn => fn && fn());
+      if (unsubMembers) unsubMembers();
+      if (unsubStops) unsubStops();
+      if (unsubExpenses) unsubExpenses();
+      if (unsubSettlements) unsubSettlements();
     };
-  }, [currentTripId, initializeDemoData]);
+  }, [currentTripId, showToast]);
 
-  // Load sample Rajasthan Trip scenario with ONLY the logged-in user
+  // Load sample Rajasthan Trip scenario with logged-in user as organizer + sample companions
   const handleLoadDemoTrip = async () => {
     if (!user) {
       showToast("Please sign in first to load the demo trip.", 'warning');
@@ -231,189 +330,438 @@ function AppContent() {
       showToast("Please verify your email to load demo trips.", 'warning');
       return;
     }
-    
+
     requestConfirm(
-      "Load sample 'Rajasthan Trip' scenario with your account as the organizer?",
+      "Load the sample 'Rajasthan Heritage Road Trip' with your account as the organizer and sample group expenses?",
       async () => {
-        const timestamp = Date.now();
-        const randomStr = Math.random().toString(36).substr(2, 6);
-        const demoId = `demo_trip_rajasthan_${timestamp}_${randomStr}`;
-        
-        const demoTripData = { ...defaultDemoTrip, id: demoId, creatorUid: user.uid, memberUids: [user.uid] };
-        await dbService.saveTrip(demoId, demoTripData);
-        
-        // Add ONLY the logged-in user as admin (no fake users)
-        const adminMember = {
-          name: user.displayName || user.email?.split('@')[0] || 'Trip Organizer',
-          email: user.email,
-          uid: user.uid,
-          role: 'admin',
-          avatarColor: user.photoURL || '#2563eb',
-          intervals: [
-            { intervalId: 'int_1', joinedAt: new Date().toISOString(), leftAt: null }
-          ]
-        };
-        await dbService.addMember(demoId, adminMember);
-        
-        for (const s of defaultDemoStops) {
-          await dbService.saveStop(demoId, s.id, s);
+        try {
+          const timestamp = Date.now();
+          const randomStr = Math.random().toString(36).substr(2, 6);
+          const demoId = `demo_trip_rajasthan_${timestamp}_${randomStr}`;
+          const code = 'RAJ' + Math.floor(1000 + Math.random() * 9000);
+
+          const demoTripData = {
+            ...defaultDemoTrip,
+            id: demoId,
+            joinCode: code,
+            creatorUid: user.uid,
+            memberUids: [user.uid],
+            createdAt: new Date().toISOString()
+          };
+          await dbService.saveTrip(demoId, demoTripData);
+
+          const memberIdMap = {};
+          const organizerId = await dbService.addMember(demoId, {
+            name: user.displayName || user.email?.split('@')[0] || 'You (Organizer)',
+            email: user.email,
+            uid: user.uid,
+            role: 'admin',
+            photoURL: user.photoURL || null,
+            avatarColor: '#2563eb',
+            joinedAt: '2026-03-01T08:00:00Z',
+            leftAt: null
+          });
+          memberIdMap.user_aman = organizerId;
+
+          for (const sampleMember of defaultDemoMembers.slice(1)) {
+            const { id: sampleId, ...memberFields } = sampleMember;
+            const createdId = await dbService.addMember(demoId, memberFields);
+            memberIdMap[sampleId] = createdId;
+          }
+
+          for (const s of defaultDemoStops) {
+            await dbService.saveStop(demoId, s.id, s);
+          }
+
+          for (const e of defaultDemoExpenses) {
+            const remappedExpense = {
+              ...e,
+              paidById: memberIdMap[e.paidById] || organizerId,
+              participantIds: (e.participantIds || []).map(pid => memberIdMap[pid] || organizerId)
+            };
+            await dbService.saveExpense(demoId, e.id, remappedExpense);
+          }
+
+          setUserTrips(prev => {
+            tripsRef.current.add(demoId);
+            return prev.some(t => t.id === demoId) ? prev : [...prev, demoTripData];
+          });
+
+          setCurrentTripId(demoId);
+          setCurrentTab('route');
+          showToast("Demo Trip loaded! Explore Route, Expenses, Group, and Settlement.", 'success');
+        } catch (err) {
+          console.error('Demo trip load error:', err);
+          showToast("Could not load demo trip. Please try again.", 'error');
         }
-        for (const e of defaultDemoExpenses) {
-          await dbService.saveExpense(demoId, e.id, e);
-        }
-        
-        // Add to userTrips list (use functional update to avoid stale closure)
-        memberTripIdsRef.current.add(demoId);
-        setUserTrips(prev => {
-          tripsRef.current.add(demoId);
-          return prev.some(t => t.id === demoId) ? prev : [...prev, demoTripData];
-        });
-        
-        setCurrentTripId(demoId);
-        showToast("Demo Trip Loaded! You're the organizer.", 'success');
+      },
+      {
+        title: 'Load Sample Trip',
+        confirmText: 'Load Demo Trip',
+        variant: 'primary'
       }
     );
   };
 
-  // Trip Actions
-  const handleSaveStop = async (stopId, stopData) => {
-    await dbService.saveStop(currentTripId, stopId, stopData);
+  const syncMembersWithTripBounds = async (tripId, updatedStops, targetTrip = trip) => {
+    const bounds = getTripTimeBounds(updatedStops, targetTrip);
+    const currentMembers = tripId === currentTripIdRef.current ? members : await dbService.getMembers(tripId);
+    await Promise.all(
+      (currentMembers || []).map(async (m) => {
+        const { joinedAt, leftAt, changed } = clampMemberDatesToBounds(m, bounds);
+        if (changed) {
+          await dbService.updateMember(tripId, m.id, { joinedAt, leftAt });
+        }
+      })
+    );
   };
 
-  const handleDeleteStop = async (stopId) => {
-    await dbService.deleteStop(currentTripId, stopId);
+  // Stop Actions (Admin only)
+  const handleSaveStop = async (stopId, stopData) => {
+    if (!isCurrentAdmin) {
+      showToast('Only trip admins can change the route.', 'error');
+      return null;
+    }
+    try {
+      const savedId = await dbService.saveStop(currentTripId, stopId, stopData);
+      const updatedStops = stopId
+        ? stops.map(s => (s.id === stopId ? { ...s, ...stopData } : s))
+        : [...stops, { ...stopData, id: savedId }];
+      updatedStops.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+      await syncMembersWithTripBounds(currentTripId, updatedStops);
+      showToast(stopId ? 'Stop updated.' : 'Stop added to route.', 'success');
+      return savedId;
+    } catch (err) {
+      console.error('Save stop error:', err);
+      showToast('Failed to save stop. Please try again.', 'error');
+      throw err;
+    }
+  };
+
+  const handleDeleteStop = (stopId) => {
+    if (!isCurrentAdmin) {
+      showToast('Only trip admins can change the route.', 'error');
+      return;
+    }
+    const target = stops.find(s => s.id === stopId);
+    requestConfirm(
+      `Remove "${target?.name || 'this stop'}" from the route?`,
+      async () => {
+        try {
+          await dbService.deleteStop(currentTripId, stopId);
+          const remainingStops = stops.filter(s => s.id !== stopId);
+          await syncMembersWithTripBounds(currentTripId, remainingStops);
+          showToast('Stop removed.', 'success');
+        } catch (err) {
+          console.error('Delete stop error:', err);
+          showToast('Failed to delete stop.', 'error');
+        }
+      },
+      { title: 'Delete Stop', confirmText: 'Delete' }
+    );
   };
 
   const handleReorderStops = async (reorderedStops) => {
+    if (!isCurrentAdmin) {
+      showToast('Only trip admins can change the route.', 'error');
+      return;
+    }
+    const previousStops = stops;
     setStops(reorderedStops);
-    await dbService.reorderStops(currentTripId, reorderedStops);
+    try {
+      await dbService.reorderStops(currentTripId, reorderedStops);
+      await syncMembersWithTripBounds(currentTripId, reorderedStops);
+    } catch (err) {
+      console.error('Reorder stops error:', err);
+      setStops(previousStops);
+      showToast('Failed to reorder stops.', 'error');
+    }
   };
 
   // Expense Actions
   const handleSaveExpense = async (expenseId, expenseData) => {
-    await dbService.saveExpense(currentTripId, expenseId, expenseData);
+    try {
+      await dbService.saveExpense(currentTripId, expenseId, expenseData);
+      showToast(expenseId ? 'Expense updated.' : 'Expense recorded.', 'success');
+    } catch (err) {
+      console.error('Save expense error:', err);
+      showToast('Failed to save expense. Please try again.', 'error');
+      throw err;
+    }
   };
 
-  const handleDeleteExpense = async (expenseId) => {
-    await dbService.deleteExpense(currentTripId, expenseId);
+  const handleDeleteExpense = (expenseId) => {
+    const target = expenses.find(e => e.id === expenseId);
+    requestConfirm(
+      `Delete expense "${target?.title || 'this expense'}"? Balances will be recalculated.`,
+      async () => {
+        try {
+          await dbService.deleteExpense(currentTripId, expenseId);
+          showToast('Expense deleted.', 'success');
+        } catch (err) {
+          console.error('Delete expense error:', err);
+          showToast('Failed to delete expense.', 'error');
+        }
+      },
+      { title: 'Delete Expense', confirmText: 'Delete' }
+    );
   };
 
   // Member Actions
   const handleAddMember = async (memberData) => {
-    await dbService.addMember(currentTripId, memberData);
+    try {
+      await dbService.addMember(currentTripId, memberData);
+      showToast(`${memberData.name} added to trip.`, 'success');
+    } catch (err) {
+      console.error('Add member error:', err);
+      showToast('Failed to add member.', 'error');
+      throw err;
+    }
   };
 
   const handleUpdateMember = async (memberId, updateData) => {
-    await dbService.updateMember(currentTripId, memberId, updateData);
+    try {
+      await dbService.updateMember(currentTripId, memberId, updateData);
+    } catch (err) {
+      console.error('Update member error:', err);
+      showToast('Failed to update member.', 'error');
+      throw err;
+    }
   };
 
-  // Join Code & Create Trip Modal Actions
+  const handleDeleteMember = (member) => {
+    const isReferencedInExpense = expenses.some(
+      e => e.paidById === member.id || (e.participantIds || []).includes(member.id)
+    );
+
+    if (isReferencedInExpense) {
+      showToast(
+        `${member.name} is part of existing expenses. Edit their entry/exit dates or update those expenses first.`,
+        'warning'
+      );
+      return;
+    }
+
+    requestConfirm(
+      `Remove ${member.name} from this trip?`,
+      async () => {
+        try {
+          await dbService.deleteMember(currentTripId, member.id, member.uid || null);
+          showToast(`${member.name} removed from trip.`, 'success');
+        } catch (err) {
+          console.error('Delete member error:', err);
+          showToast('Failed to remove member.', 'error');
+        }
+      },
+      { title: 'Remove Member', confirmText: 'Remove' }
+    );
+  };
+
+  // Settlement Persistence (Admin only)
+  const handleToggleSettlement = async (txKey, isSettled, txData) => {
+    if (!currentTripId) return;
+    if (!isCurrentAdmin) {
+      showToast('Only trip admins can mark settlements.', 'error');
+      return;
+    }
+    try {
+      await dbService.toggleSettlement(currentTripId, txKey, isSettled, {
+        ...txData,
+        markedByUid: user?.uid || null
+      });
+    } catch (err) {
+      console.error('Toggle settlement error:', err);
+      showToast('Failed to update settlement status.', 'error');
+    }
+  };
+
+  // Join, Create, Edit, Leave & Delete Trip Actions
   const handleJoinTripWithCode = async (code) => {
     if (!user) {
       showToast("Please sign in first.", 'warning');
-      return;
+      return false;
     }
     if (!isUserVerified) {
       showToast("Please verify your email to join trips.", 'warning');
-      return;
-    }
-    
-    const normalizedCode = code.trim().toUpperCase();
-    const allTrips = await dbService.getAllTrips();
-    const targetTrip = allTrips.find(t => t.joinCode?.trim().toUpperCase() === normalizedCode);
-    
-    if (!targetTrip) {
-      showToast(`Trip with code '${code}' not found!`, 'error');
-      return;
+      return false;
     }
 
-    const existingMembers = await dbService.getMembers(targetTrip.id);
-    const alreadyMember = existingMembers.some(m => m.uid === user.uid);
+    try {
+      const normalizedCode = code.trim().toUpperCase();
+      const targetTrip = await dbService.findTripByJoinCode(normalizedCode);
 
-    if (!alreadyMember) {
-      const memberData = {
-        name: user.displayName || user.email?.split('@')[0] || 'Traveler',
-        email: user.email,
-        uid: user.uid,
-        role: 'member',
-        avatarColor: user.photoURL || '#2563eb',
-        intervals: [
-          {
-            intervalId: 'int_' + Math.random().toString(36).substr(2, 6),
-            joinedAt: new Date().toISOString(),
+      if (!targetTrip) {
+        showToast(`Trip with code '${normalizedCode}' not found!`, 'error');
+        return false;
+      }
+
+      const [existingMembers, tripStops] = await Promise.all([
+        dbService.getMembers(targetTrip.id),
+        dbService.getStops(targetTrip.id)
+      ]);
+      const bounds = getTripTimeBounds(tripStops, targetTrip);
+      const clampedJoinMs = clampTimestampToBounds(Date.now(), bounds);
+      const clampedJoinIso = clampedJoinMs !== null ? new Date(clampedJoinMs).toISOString() : new Date().toISOString();
+      const existingMember = existingMembers.find(m => m.uid === user.uid);
+
+      if (!existingMember) {
+        const memberData = {
+          name: user.displayName || user.email?.split('@')[0] || 'Traveler',
+          email: user.email,
+          uid: user.uid,
+          role: 'member',
+          photoURL: user.photoURL || null,
+          avatarColor: '#2563eb',
+          joinedAt: clampedJoinIso,
+          leftAt: null
+        };
+
+        await dbService.addMember(targetTrip.id, memberData);
+        showToast(`Successfully joined ${targetTrip.name}!`, 'success');
+      } else {
+        await dbService.addMemberUidToTrip(targetTrip.id, user.uid).catch(() => {});
+        const entryExit = getMemberEntryExit(existingMember);
+        if (entryExit.leftAt) {
+          const existingJoinMs = entryExit.joinedAt ? new Date(entryExit.joinedAt).getTime() : clampedJoinMs;
+          const safeJoinMs = clampTimestampToBounds(existingJoinMs, bounds);
+          await dbService.updateMember(targetTrip.id, existingMember.id, {
+            joinedAt: safeJoinMs !== null ? new Date(safeJoinMs).toISOString() : clampedJoinIso,
             leftAt: null
-          }
-        ]
+          });
+          showToast(`Rejoined ${targetTrip.name}!`, 'success');
+        } else {
+          showToast(`You are already a member of ${targetTrip.name}.`, 'info');
+        }
+      }
+
+      const existingUids = Array.isArray(targetTrip.memberUids) ? targetTrip.memberUids : [];
+      const existingLeft = Array.isArray(targetTrip.leftUids) ? targetTrip.leftUids : [];
+      const updatedTrip = {
+        ...targetTrip,
+        memberUids: existingUids.includes(user.uid) ? existingUids : [...existingUids, user.uid],
+        leftUids: existingLeft.filter(id => id !== user.uid)
       };
 
-      await dbService.addMember(targetTrip.id, memberData);
-      showToast(`Successfully joined ${targetTrip.name}!`, 'success');
-    } else {
-      await dbService.addMemberUidToTrip(targetTrip.id, user.uid).catch(() => {});
-      showToast(`You are already a member of ${targetTrip.name}.`, 'info');
+      setUserTrips(prev => {
+        tripsRef.current.add(updatedTrip.id);
+        return prev.some(t => t.id === updatedTrip.id)
+          ? prev.map(t => (t.id === updatedTrip.id ? updatedTrip : t))
+          : [...prev, updatedTrip];
+      });
+
+      clearPendingJoinCode();
+      setCurrentTripId(updatedTrip.id);
+      return true;
+    } catch (err) {
+      console.error('Join trip error:', err);
+      showToast('Could not join trip. Please check the code and try again.', 'error');
+      return false;
     }
-
-    memberTripIdsRef.current.add(targetTrip.id);
-    const existingUids = Array.isArray(targetTrip.memberUids) ? targetTrip.memberUids : [];
-    const updatedTrip = existingUids.includes(user.uid)
-      ? targetTrip
-      : { ...targetTrip, memberUids: [...existingUids, user.uid] };
-
-    // Add to userTrips list if not already there (use functional update to avoid stale closure)
-    setUserTrips(prev => {
-      tripsRef.current.add(updatedTrip.id);
-      return prev.some(t => t.id === updatedTrip.id)
-        ? prev.map(t => (t.id === updatedTrip.id ? updatedTrip : t))
-        : [...prev, updatedTrip];
-    });
-    
-    setCurrentTripId(updatedTrip.id);
   };
 
   const handleCreateNewTrip = async (newTripData) => {
-    if (!user) return;
+    if (!user) return false;
     if (!isUserVerified) {
       showToast("Please verify your email to create trips.", 'warning');
-      return;
+      return false;
     }
-    
-    const timestamp = Date.now();
-    const randomStr = Math.random().toString(36).substr(2, 6);
-    const newId = `trip_${timestamp}_${randomStr}`;
-    const code = 'TRIP' + Math.floor(1000 + Math.random() * 9000);
-    const fullTrip = { 
-      ...newTripData, 
-      id: newId, 
-      joinCode: code, 
-      creatorUid: user.uid,
-      memberUids: [user.uid],
-      status: 'active',
-      createdAt: new Date().toISOString()
-    };
 
-    await dbService.saveTrip(newId, fullTrip);
-    
-    const adminMember = {
-      name: user.displayName || user.email?.split('@')[0] || 'Trip Creator',
-      email: user.email,
-      uid: user.uid,
-      role: 'admin',
-      avatarColor: user.photoURL || '#2563eb',
-      intervals: [
-        { intervalId: 'int_1', joinedAt: new Date().toISOString(), leftAt: null }
-      ]
-    };
-    await dbService.addMember(newId, adminMember);
+    try {
+      const timestamp = Date.now();
+      const randomStr = Math.random().toString(36).substr(2, 6);
+      const newId = `trip_${timestamp}_${randomStr}`;
+      const code = 'TRIP' + Math.floor(1000 + Math.random() * 9000);
+      const fullTrip = {
+        ...newTripData,
+        id: newId,
+        joinCode: code,
+        creatorUid: user.uid,
+        memberUids: [user.uid],
+        status: 'active',
+        createdAt: new Date().toISOString()
+      };
 
-    memberTripIdsRef.current.add(newId);
-    setCurrentTripId(newId);
-    showToast(`Created trip '${newTripData.name}'! Join Code: ${code}`, 'success');
-    
-    // Use functional update to avoid stale closure
-    setUserTrips(prev => {
-      tripsRef.current.add(newId);
-      return prev.some(t => t.id === newId) ? prev : [...prev, fullTrip];
-    });
+      await dbService.saveTrip(newId, fullTrip);
+
+      const originArrival = `${newTripData.startDate}T08:00`;
+      const destArrival = `${newTripData.startDate}T11:00`;
+      const returnArrival = `${newTripData.endDate}T18:00`;
+      const originArrivalMs = new Date(originArrival).getTime();
+
+      const adminMember = {
+        name: user.displayName || user.email?.split('@')[0] || 'Trip Creator',
+        email: user.email,
+        uid: user.uid,
+        role: 'admin',
+        photoURL: user.photoURL || null,
+        avatarColor: '#2563eb',
+        joinedAt: !Number.isNaN(originArrivalMs) ? new Date(originArrivalMs).toISOString() : new Date().toISOString(),
+        leftAt: null
+      };
+      await dbService.addMember(newId, adminMember);
+
+      // Seed 3 default round-trip stops: Origin -> Destination -> Origin (Return)
+      const defaultStops = [
+        {
+          id: 'stop_origin',
+          name: newTripData.origin,
+          order: 0,
+          arrivalTime: originArrival,
+          travelModeToNext: 'cab',
+          notes: 'Trip starting point.'
+        },
+        {
+          id: 'stop_destination',
+          name: newTripData.destination,
+          order: 1,
+          arrivalTime: destArrival,
+          travelModeToNext: 'cab',
+          notes: 'Main destination.'
+        },
+        {
+          id: 'stop_return',
+          name: `${newTripData.origin} (Return)`,
+          order: 2,
+          arrivalTime: returnArrival,
+          travelModeToNext: null,
+          isReturn: true,
+          notes: 'Return back to origin.'
+        }
+      ];
+
+      for (const defaultStop of defaultStops) {
+        await dbService.saveStop(newId, defaultStop.id, defaultStop);
+      }
+
+      setUserTrips(prev => {
+        tripsRef.current.add(newId);
+        return prev.some(t => t.id === newId) ? prev : [...prev, fullTrip];
+      });
+      setCurrentTripId(newId);
+      setCurrentTab('route');
+      showToast(`Created trip '${newTripData.name}'! Join Code: ${code}`, 'success');
+      return true;
+    } catch (err) {
+      console.error('Create trip error:', err);
+      showToast('Failed to create trip. Please try again.', 'error');
+      return false;
+    }
+  };
+
+  const handleUpdateTrip = async (tripId, updates) => {
+    try {
+      await dbService.updateTrip(tripId, updates);
+      setUserTrips(prev => prev.map(t => (t.id === tripId ? { ...t, ...updates } : t)));
+      if (currentTripIdRef.current === tripId) {
+        setTrip(prev => (prev ? { ...prev, ...updates } : prev));
+      }
+      showToast('Trip details updated.', 'success');
+      return true;
+    } catch (err) {
+      console.error('Update trip error:', err);
+      showToast('Failed to update trip details.', 'error');
+      return false;
+    }
   };
 
   const handleSignOut = async () => {
@@ -423,10 +771,13 @@ function AppContent() {
     setStops([]);
     setExpenses([]);
     setMembers([]);
+    setSettlements({});
     setUserTrips([]);
+    setTripStatusMap({});
     tripsRef.current.clear();
-    memberTripIdsRef.current.clear();
     setDataLoaded(false);
+    setTripsLoaded(false);
+    setInitialTripReady(false);
   };
 
   const handleLoadTrip = async (tripId) => {
@@ -435,36 +786,180 @@ function AppContent() {
   };
 
   const handleDeleteTrip = async (tripId) => {
-    requestConfirm(
-      `Delete this trip? All data will be permanently deleted.`,
-      async () => {
-        await dbService.deleteTrip(tripId);
-        memberTripIdsRef.current.delete(tripId);
-        setUserTrips(prev => {
-          const updated = prev.filter(t => t.id !== tripId);
-          tripsRef.current.delete(tripId);
-          if (currentTripIdRef.current === tripId) {
-            if (updated.length > 0) {
-              setCurrentTripId(updated[0].id);
-            } else {
-              setCurrentTripId(null);
-            }
-          }
-          return updated;
-        });
+    const target = userTrips.find(t => t.id === tripId);
+    if (target && target.creatorUid && target.creatorUid !== user?.uid) {
+      showToast('Only the trip creator can delete this trip.', 'error');
+      return;
+    }
+
+    let ended = false;
+    let allSettled = false;
+    try {
+      if (tripId === currentTripIdRef.current) {
+        ended = hasTripEnded(stops, target || trip);
+        allSettled = areAllSettlementsDone(members, expenses, settlements);
+      } else {
+        const [m, e, s, st] = await Promise.all([
+          dbService.getMembers(tripId),
+          dbService.getExpenses(tripId),
+          dbService.getSettlements(tripId),
+          dbService.getStops(tripId)
+        ]);
+        ended = hasTripEnded(st, target);
+        allSettled = areAllSettlementsDone(m, e, s);
       }
+    } catch (err) {
+      console.error('Failed to verify trip status before deletion:', err);
+      showToast('Unable to verify trip completion and settlement status.', 'error');
+      return;
+    }
+
+    if (!ended) {
+      showToast('You cannot delete the group until the trip has ended.', 'warning');
+      return;
+    }
+    if (!allSettled) {
+      showToast('You cannot delete the group until all dues are settled.', 'warning');
+      return;
+    }
+
+    requestConfirm(
+      `Delete "${target?.name || 'this trip'}"? All stops, expenses, and member data will be permanently deleted.`,
+      async () => {
+        try {
+          await dbService.deleteTrip(tripId);
+          setUserTrips(prev => {
+            const updated = prev.filter(t => t.id !== tripId);
+            tripsRef.current.delete(tripId);
+            if (currentTripIdRef.current === tripId) {
+              setCurrentTripId(updated.length > 0 ? updated[0].id : null);
+            }
+            return updated;
+          });
+          showToast('Trip deleted.', 'success');
+        } catch (err) {
+          console.error('Delete trip error:', err);
+          showToast('Failed to delete trip.', 'error');
+        }
+      },
+      { title: 'Delete Trip', confirmText: 'Delete Trip' }
     );
   };
+
+  const handleLeaveTrip = (tripId) => {
+    const target = userTrips.find(t => t.id === tripId);
+    requestConfirm(
+      `Leave "${target?.name || 'this trip'}"? Your exit time will be recorded and the trip will stay in My Trips until all dues are settled.`,
+      async () => {
+        try {
+          const [tripMembers, tripStops] = await Promise.all([
+            dbService.getMembers(tripId),
+            tripId === currentTripIdRef.current ? Promise.resolve(stops) : dbService.getStops(tripId)
+          ]);
+          const bounds = getTripTimeBounds(tripStops, target);
+          const myMember = tripMembers.find(m => m.uid === user.uid);
+          if (myMember) {
+            const entryExit = getMemberEntryExit(myMember);
+            const rawJoinMs = entryExit.joinedAt ? new Date(entryExit.joinedAt).getTime() : Date.now();
+            const clampedJoinMs = clampTimestampToBounds(rawJoinMs, bounds) ?? rawJoinMs;
+            let clampedLeftMs = clampTimestampToBounds(Date.now(), bounds) ?? Date.now();
+            if (clampedLeftMs < clampedJoinMs) {
+              clampedLeftMs = clampedJoinMs;
+            }
+            await dbService.updateMember(tripId, myMember.id, {
+              joinedAt: new Date(clampedJoinMs).toISOString(),
+              leftAt: new Date(clampedLeftMs).toISOString()
+            });
+          }
+
+          await dbService.markUserLeftTrip(tripId, user.uid);
+
+          const addLeftUid = (t) => {
+            const existingLeft = Array.isArray(t.leftUids) ? t.leftUids : [];
+            return existingLeft.includes(user.uid) ? t : { ...t, leftUids: [...existingLeft, user.uid] };
+          };
+
+          setUserTrips(prev => prev.map(t => (t.id === tripId ? addLeftUid(t) : t)));
+          if (currentTripIdRef.current === tripId) {
+            setTrip(prev => (prev ? addLeftUid(prev) : prev));
+          }
+          showToast(`You left ${target?.name || 'the trip'}.`, 'info');
+        } catch (err) {
+          console.error('Leave trip error:', err);
+          showToast('Failed to leave trip.', 'error');
+        }
+      },
+      { title: 'Leave Trip', confirmText: 'Leave Trip', variant: 'primary' }
+    );
+  };
+
+  const handleRemoveFromMyTrips = (tripId) => {
+    const target = userTrips.find(t => t.id === tripId);
+    if (!tripStatusMap[tripId]?.isAllSettled) {
+      showToast('All settlements must be completed before removing this trip from My Trips.', 'warning');
+      return;
+    }
+
+    requestConfirm(
+      `Remove "${target?.name || 'this trip'}" from your My Trips list?`,
+      async () => {
+        try {
+          await dbService.removeTripFromUserList(tripId, user.uid);
+          setUserTrips(prev => {
+            const updated = prev.filter(t => t.id !== tripId);
+            tripsRef.current.delete(tripId);
+            if (currentTripIdRef.current === tripId) {
+              setCurrentTripId(updated.length > 0 ? updated[0].id : null);
+            }
+            return updated;
+          });
+          showToast(`Removed ${target?.name || 'trip'} from My Trips.`, 'success');
+        } catch (err) {
+          console.error('Remove from My Trips error:', err);
+          showToast('Failed to remove trip from My Trips.', 'error');
+        }
+      },
+      { title: 'Remove from My Trips', confirmText: 'Remove' }
+    );
+  };
+
+  const openJoinOrCreateModal = (tab = 'join') => {
+    setEditingTrip(null);
+    setJoinModalActiveTab(tab);
+    setIsJoinModalOpen(true);
+  };
+
+  const openEditTripModal = (tripToEdit) => {
+    setEditingTrip(tripToEdit);
+    setJoinModalActiveTab('create');
+    setIsJoinModalOpen(true);
+  };
+
+  // Prevent landing page or empty-state flashes on initial load
+  const isBooting = authLoading || (Boolean(user) && !initialTripReady);
+  if (isBooting) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex flex-col items-center justify-center p-4">
+        <div className="w-12 h-12 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mb-4" />
+        <p className="text-sm font-medium text-gray-600">Loading TripSplit...</p>
+      </div>
+    );
+  }
 
   // Show landing page for logged out users
   if (!user) {
     return (
       <>
-        <LandingPage onSignIn={() => setIsAccountModalOpen(true)} />
+        <LandingPage
+          onSignIn={() => setIsAccountModalOpen(true)}
+          pendingJoinCode={initialJoinCode}
+          onDismissInvite={clearPendingJoinCode}
+        />
         <AccountModal
           isOpen={isAccountModalOpen}
           onClose={() => setIsAccountModalOpen(false)}
           user={user}
+          pendingJoinCode={initialJoinCode}
         />
       </>
     );
@@ -472,11 +967,10 @@ function AppContent() {
 
   return (
     <div className="min-h-screen bg-gray-50 flex flex-col font-sans selection:bg-blue-500 selection:text-white">
-      
       {/* Unverified Banner on Main Page */}
       {user && !isUserVerified && (
         <div className="bg-amber-50 border-b border-amber-100 px-4 py-3">
-          <div className="max-w-7xl mx-auto flex items-center justify-between">
+          <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
             <div className="flex items-center space-x-3">
               <AlertCircle className="w-5 h-5 text-amber-600 flex-shrink-0" />
               <div>
@@ -486,7 +980,7 @@ function AppContent() {
             </div>
             <button
               onClick={() => setIsAccountModalOpen(true)}
-              className="px-4 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-lg transition-colors"
+              className="px-4 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-lg transition-colors self-end sm:self-auto"
             >
               Verify Now
             </button>
@@ -500,31 +994,35 @@ function AppContent() {
         members={members}
         currentTab={currentTab}
         setCurrentTab={setCurrentTab}
-        onOpenJoinModal={(tab) => { setJoinModalActiveTab(tab || 'join'); setIsJoinModalOpen(true); }}
+        onOpenJoinModal={openJoinOrCreateModal}
+        onOpenEditTrip={openEditTripModal}
         onOpenAccountModal={() => setIsAccountModalOpen(true)}
         user={user}
         onSignOut={handleSignOut}
         userTrips={userTrips}
+        tripStatusMap={tripStatusMap}
         onHandleLoadTrip={handleLoadTrip}
         onHandleDeleteTrip={handleDeleteTrip}
+        onHandleLeaveTrip={handleLeaveTrip}
+        onHandleRemoveFromMyTrips={handleRemoveFromMyTrips}
       />
 
       {/* Main Content Area */}
       <main className="flex-1">
         {/* Empty State / No Trip Selected */}
         {!currentTripId && (
-          <div className="max-w-4xl mx-auto px-4 py-16 text-center">
-            <div className="bg-white rounded-3xl p-8 sm:p-12 shadow-xl border border-gray-100">
-              <div className="w-16 h-16 bg-blue-100 text-blue-600 rounded-2xl flex items-center justify-center mx-auto mb-6 shadow-inner">
-                <Compass className="w-8 h-8" />
+          <div className="max-w-4xl mx-auto px-4 py-8 sm:py-16 text-center">
+            <div className="bg-white rounded-3xl p-6 sm:p-12 shadow-xl border border-gray-100">
+              <div className="w-14 h-14 sm:w-16 sm:h-16 bg-blue-100 text-blue-600 rounded-2xl flex items-center justify-center mx-auto mb-5 sm:mb-6 shadow-inner">
+                <Compass className="w-7 h-7 sm:w-8 sm:h-8" />
               </div>
               <h2 className="text-2xl sm:text-3xl font-extrabold text-gray-900 mb-3">
                 Welcome, {user.displayName || user.email?.split('@')[0] || 'Traveler'}!
               </h2>
-              <p className="text-gray-600 max-w-lg mx-auto mb-8 text-base leading-relaxed">
-                You don't have any active trips right now. Get started by creating a new trip, joining an existing trip with a code, or trying our sample Rajasthan trip scenario.
+              <p className="text-gray-600 max-w-lg mx-auto mb-8 text-sm sm:text-base leading-relaxed">
+                You don&apos;t have any active trips right now. Get started by creating a new trip, joining an existing trip with a code, or trying our sample Rajasthan trip scenario.
               </p>
-              
+
               {!isUserVerified ? (
                 <div className="p-4 bg-amber-50 border border-amber-100 rounded-2xl mb-6 text-left">
                   <div className="flex items-center space-x-2 text-amber-700 mb-2">
@@ -540,24 +1038,24 @@ function AppContent() {
                   </button>
                 </div>
               ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
                   <button
-                    onClick={() => { setJoinModalActiveTab('create'); setIsJoinModalOpen(true); }}
-                    className="p-6 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl font-bold shadow-lg transition-all flex flex-col items-center space-y-2 group"
+                    onClick={() => openJoinOrCreateModal('create')}
+                    className="p-5 sm:p-6 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl font-bold shadow-lg transition-all flex sm:flex-col items-center justify-center space-x-3 sm:space-x-0 sm:space-y-2 group"
                   >
                     <Compass className="w-6 h-6 group-hover:scale-110 transition-transform" />
                     <span>Create New Trip</span>
                   </button>
                   <button
-                    onClick={() => { setJoinModalActiveTab('join'); setIsJoinModalOpen(true); }}
-                    className="p-6 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl font-bold shadow-lg transition-all flex flex-col items-center space-y-2 group"
+                    onClick={() => openJoinOrCreateModal('join')}
+                    className="p-5 sm:p-6 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl font-bold shadow-lg transition-all flex sm:flex-col items-center justify-center space-x-3 sm:space-x-0 sm:space-y-2 group"
                   >
                     <Users className="w-6 h-6 group-hover:scale-110 transition-transform" />
                     <span>Join with Code</span>
                   </button>
                   <button
                     onClick={handleLoadDemoTrip}
-                    className="p-6 bg-amber-500 hover:bg-amber-600 text-white rounded-2xl font-bold shadow-lg transition-all flex flex-col items-center space-y-2 group"
+                    className="p-5 sm:p-6 bg-amber-500 hover:bg-amber-600 text-white rounded-2xl font-bold shadow-lg transition-all flex sm:flex-col items-center justify-center space-x-3 sm:space-x-0 sm:space-y-2 group"
                   >
                     <Sparkles className="w-6 h-6 group-hover:scale-110 transition-transform" />
                     <span>Load Demo Trip</span>
@@ -594,11 +1092,13 @@ function AppContent() {
             </div>
           </div>
         )}
-        
+
         {trip && currentTab === 'route' && (
           <RouteManager
             trip={trip}
             stops={stops}
+            members={members}
+            currentUser={user}
             onSaveStop={handleSaveStop}
             onDeleteStop={handleDeleteStop}
             onReorderStops={handleReorderStops}
@@ -608,6 +1108,7 @@ function AppContent() {
         {trip && currentTab === 'expenses' && (
           <ExpenseTracker
             trip={trip}
+            stops={stops}
             members={members}
             expenses={expenses}
             onSaveExpense={handleSaveExpense}
@@ -618,9 +1119,12 @@ function AppContent() {
         {trip && currentTab === 'members' && (
           <MemberManager
             trip={trip}
+            stops={stops}
             members={members}
             onAddMember={handleAddMember}
             onUpdateMember={handleUpdateMember}
+            onDeleteMember={handleDeleteMember}
+            onLeaveTrip={handleLeaveTrip}
             currentUser={user}
           />
         )}
@@ -630,28 +1134,36 @@ function AppContent() {
             trip={trip}
             members={members}
             expenses={expenses}
+            settlements={settlements}
+            currentUser={user}
+            onToggleSettlement={handleToggleSettlement}
           />
         )}
       </main>
 
       {/* Footer */}
-      <footer className="bg-white border-t border-gray-200 py-6 text-center text-xs text-gray-500">
+      <footer className="bg-white border-t border-gray-200 py-5 text-center text-xs text-gray-500">
         <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row justify-between items-center gap-2">
           <span>
             <strong>TripSplit</strong> — Collaborative Group Trip Planner & Smart Expense Settlement Engine
           </span>
+          <span className="text-gray-400">Plan routes • Split fairly • Settle simply</span>
         </div>
       </footer>
 
-      {/* Join / Create Trip Modal */}
+      {/* Join / Create / Edit Trip Modal */}
       <JoinTripModal
         isOpen={isJoinModalOpen}
-        onClose={() => setIsJoinModalOpen(false)}
+        onClose={() => {
+          setIsJoinModalOpen(false);
+          setEditingTrip(null);
+          if (initialJoinCode) clearPendingJoinCode();
+        }}
         onJoinTripWithCode={handleJoinTripWithCode}
         onCreateNewTrip={handleCreateNewTrip}
-        userTrips={userTrips}
-        onLoadTrip={handleLoadTrip}
-        onDeleteTrip={handleDeleteTrip}
+        onUpdateTrip={handleUpdateTrip}
+        editingTrip={editingTrip}
+        initialJoinCode={initialJoinCode}
         defaultActiveTab={joinModalActiveTab}
         user={user}
       />
@@ -661,8 +1173,8 @@ function AppContent() {
         isOpen={isAccountModalOpen}
         onClose={() => setIsAccountModalOpen(false)}
         user={user}
+        pendingJoinCode={initialJoinCode}
       />
-
     </div>
   );
 }
