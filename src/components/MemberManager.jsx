@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Users, UserPlus, Shield, UserCheck, Calendar, Clock, Edit2, Trash2, CheckCircle2, AlertCircle, UserMinus } from 'lucide-react';
+import { Users, UserPlus, Shield, UserCheck, Calendar, Clock, Edit2, Trash2, CheckCircle2, AlertCircle, UserMinus, Share2, Copy, Check } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
 
 export default function MemberManager({ trip, members, onAddMember, onUpdateMember, currentUser }) {
@@ -9,6 +9,7 @@ export default function MemberManager({ trip, members, onAddMember, onUpdateMemb
   const [email, setEmail] = useState('');
   const [role, setRole] = useState('member');
   const [joinedAt, setJoinedAt] = useState(trip?.startDate ? `${trip.startDate}T08:00` : '2026-03-01T08:00');
+  const [copiedJoinCode, setCopiedJoinCode] = useState(false);
 
   // Interval editor modal
   const [editingMember, setEditingMember] = useState(null);
@@ -17,6 +18,13 @@ export default function MemberManager({ trip, members, onAddMember, onUpdateMemb
   // Check if current user is admin (role === 'admin' or trip creator)
   const currentUserMember = currentUser ? members.find(m => m.uid === currentUser.uid) : null;
   const isCurrentAdmin = currentUserMember?.role === 'admin' || trip?.creatorUid === currentUser?.uid;
+
+  const copyJoinCode = () => {
+    if (!trip?.joinCode) return;
+    navigator.clipboard.writeText(trip.joinCode);
+    setCopiedJoinCode(true);
+    setTimeout(() => setCopiedJoinCode(false), 2000);
+  };
 
   const handleAddMemberSubmit = async (e) => {
     e.preventDefault();
@@ -108,13 +116,13 @@ export default function MemberManager({ trip, members, onAddMember, onUpdateMemb
     <div className="max-w-5xl mx-auto px-4 py-8">
       
       {/* Header */}
-      <div className="bg-gradient-to-r from-indigo-600 via-purple-600 to-blue-600 rounded-2xl p-6 text-white shadow-lg mb-8 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <div className="flex items-center space-x-2 text-indigo-100 text-sm font-semibold uppercase tracking-wider mb-1">
-            <Users className="w-4 h-4 text-amber-300" />
+      <div className="bg-gradient-to-r from-indigo-600 via-purple-600 to-blue-600 rounded-2xl p-4 sm:p-6 text-white shadow-lg mb-8 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center space-x-2 text-indigo-100 text-sm font-semibold uppercase tracking-wider mb-1 flex-wrap gap-2">
+            <Users className="w-4 h-4 text-amber-300 flex-shrink-0" />
             <span>Collaborative Group & Multi-Interval Presence</span>
           </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
+          <h1 className="text-xl sm:text-2xl lg:text-3xl font-extrabold tracking-tight">
             Trip Members ({members.length})
           </h1>
           <p className="text-indigo-100 text-sm mt-1">
@@ -122,13 +130,39 @@ export default function MemberManager({ trip, members, onAddMember, onUpdateMemb
           </p>
         </div>
 
-        <button
-          onClick={() => setIsAddModalOpen(true)}
-          className="flex items-center space-x-2 bg-white text-indigo-700 hover:bg-indigo-50 px-4 py-2.5 rounded-xl font-bold shadow-md transition-all text-sm whitespace-nowrap"
-        >
-          <UserPlus className="w-4 h-4" />
-          <span>Add Member</span>
-        </button>
+        <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 w-full sm:w-auto">
+          {/* Join Code Display - Visible on all screens */}
+          {trip?.joinCode && (
+            <div className="flex items-center space-x-2 bg-white/10 backdrop-blur-sm border border-white/20 rounded-xl px-4 py-3 w-full sm:w-auto">
+              <Share2 className="w-5 h-5 text-amber-300 flex-shrink-0" />
+              <div className="flex items-center space-x-2 min-w-0">
+                <span className="text-xs font-medium text-indigo-100 hidden sm:inline">Share Code:</span>
+                <strong className="font-mono text-base text-white truncate bg-white/5 px-3 py-1 rounded-lg border border-white/10 flex-1 min-w-0">
+                  {trip.joinCode}
+                </strong>
+                <button
+                  onClick={copyJoinCode}
+                  className="flex-shrink-0 p-2 bg-white/10 hover:bg-white/20 rounded-lg text-indigo-100 hover:text-white transition-colors"
+                  title="Copy join code"
+                >
+                  {copiedJoinCode ? (
+                    <Check className="w-4 h-4 text-emerald-400" />
+                  ) : (
+                    <Copy className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+            </div>
+          )}
+
+          <button
+            onClick={() => setIsAddModalOpen(true)}
+            className="flex items-center space-x-2 bg-white text-indigo-700 hover:bg-indigo-50 px-4 py-2.5 rounded-xl font-bold shadow-md transition-all text-sm whitespace-nowrap"
+          >
+            <UserPlus className="w-4 h-4" />
+            <span className="hidden sm:inline">Add Member</span>
+          </button>
+        </div>
       </div>
 
       {/* Member Cards Grid */}
@@ -224,8 +258,8 @@ export default function MemberManager({ trip, members, onAddMember, onUpdateMemb
 
       {/* Add Member Modal */}
       {isAddModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-          <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 animate-in fade-in zoom-in duration-200">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-2 sm:p-4">
+          <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-4 sm:p-6 animate-in fade-in zoom-in duration-200 max-h-[90vh] overflow-y-auto sm:max-h-[calc(100vh-2rem)]">
             <h2 className="text-xl font-bold text-gray-900 mb-4">Add Trip Member</h2>
 
             <form onSubmit={handleAddMemberSubmit} className="space-y-4">
@@ -297,9 +331,9 @@ export default function MemberManager({ trip, members, onAddMember, onUpdateMemb
 
       {/* Edit Intervals Modal (Multi-Join/Leave Support) */}
       {editingMember && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-          <div className="bg-white rounded-2xl shadow-xl max-w-xl w-full p-6 animate-in fade-in zoom-in duration-200">
-            <div className="flex justify-between items-center mb-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-2 sm:p-4">
+          <div className="bg-white rounded-2xl shadow-xl max-w-xl w-full p-4 sm:p-6 animate-in fade-in zoom-in duration-200 max-h-[90vh] overflow-y-auto sm:max-h-[calc(100vh-2rem)]">
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 mb-4">
               <div>
                 <h2 className="text-xl font-bold text-gray-900">Manage Presence Intervals</h2>
                 <p className="text-xs text-gray-500">Allow {editingMember.name} to join and leave multiple times.</p>
@@ -307,7 +341,7 @@ export default function MemberManager({ trip, members, onAddMember, onUpdateMemb
               <button
                 type="button"
                 onClick={addInterval}
-                className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-xl text-xs font-bold flex items-center space-x-1"
+                className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-xl text-xs font-bold flex items-center space-x-1 whitespace-nowrap"
               >
                 <UserPlus className="w-3.5 h-3.5" />
                 <span>Add Stay Period</span>
@@ -352,7 +386,7 @@ export default function MemberManager({ trip, members, onAddMember, onUpdateMemb
                           <button
                             type="button"
                             onClick={() => updateIntervalField(idx, 'leftAt', null)}
-                            className="px-2 py-1 bg-emerald-100 text-emerald-800 rounded-lg text-xs font-bold whitespace-nowrap hover:bg-emerald-200"
+                            className="px-2 py-1 bg-emerald-100 text-emerald-800 rounded-lg text-xs font-bold whitespace-nowrap hover:bg-emerald-200 flex-shrink-0"
                             title="Set as currently active"
                           >
                             Active

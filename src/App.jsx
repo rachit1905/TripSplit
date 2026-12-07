@@ -288,6 +288,13 @@ function AppContent() {
     await dbService.addMember(targetTrip.id, memberData);
     showToast(`Successfully joined ${targetTrip.name}!`, 'success');
     
+    // Add to userTrips list if not already there
+    if (!userTrips.some(t => t.id === targetTrip.id)) {
+      const updatedUserTrips = [...userTrips, targetTrip];
+      setUserTrips(updatedUserTrips);
+      tripsRef.current.add(targetTrip.id);
+    }
+    
     setCurrentTripId(targetTrip.id);
   };
 
@@ -411,7 +418,6 @@ function AppContent() {
         members={members}
         currentTab={currentTab}
         setCurrentTab={setCurrentTab}
-        onLoadDemo={handleLoadDemoTrip}
         onOpenJoinModal={(tab) => { setJoinModalActiveTab(tab || 'join'); setIsJoinModalOpen(true); }}
         onOpenAccountModal={() => setIsAccountModalOpen(true)}
         user={user}

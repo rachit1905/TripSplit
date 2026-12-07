@@ -95,8 +95,8 @@ export default function AccountModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-      <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 animate-in fade-in zoom-in duration-200 relative">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-2 sm:p-4">
+      <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-4 sm:p-6 animate-in fade-in zoom-in duration-200 relative max-h-[90vh] overflow-y-auto sm:max-h-[calc(100vh-2rem)]">
         
         <button
           onClick={onClose}
@@ -109,16 +109,16 @@ export default function AccountModal({
           // Logged in view
           <div className="space-y-4">
             <div className="text-center mb-2">
-              <div className="w-16 h-16 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-2xl flex items-center justify-center mx-auto mb-3">
-                <span className="text-2xl font-bold text-white">{user.displayName?.[0] || user.email?.[0]?.toUpperCase()}</span>
+              <div className="w-14 h-14 sm:w-16 sm:h-16 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-2xl flex items-center justify-center mx-auto mb-3">
+                <span className="text-xl sm:text-2xl font-bold text-white">{user.displayName?.[0] || user.email?.[0]?.toUpperCase()}</span>
               </div>
-              <h3 className="font-bold text-gray-900">{user.displayName || 'User'}</h3>
-              <p className="text-xs text-gray-500">{user.email}</p>
+              <h3 className="font-bold text-gray-900 text-lg sm:text-xl">{user.displayName || 'User'}</h3>
+              <p className="text-xs sm:text-sm text-gray-500">{user.email}</p>
             </div>
 
-            <div className="p-4 bg-gray-50 rounded-xl border border-gray-100">
+            <div className="p-3 sm:p-4 bg-gray-50 rounded-xl border border-gray-100">
               <div className="flex items-center space-x-3">
-                <div className="w-10 h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center text-white text-sm font-bold">
+                <div className="w-8 h-8 sm:w-10 sm:h-10 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center text-white text-xs sm:text-sm font-bold flex-shrink-0">
                   {user.displayName?.[0] || user.email?.[0]?.toUpperCase()}
                 </div>
                 <div className="flex-1 min-w-0">
@@ -126,9 +126,9 @@ export default function AccountModal({
                   <p className="text-xs text-gray-500 truncate">{user.email}</p>
                 </div>
                 {isUserVerified ? (
-                  <CheckCircle2 className="w-5 h-5 text-green-500" title="Email Verified" />
+                  <CheckCircle2 className="w-4 h-4 sm:w-5 sm:h-5 text-green-500 flex-shrink-0" title="Email Verified" />
                 ) : (
-                  <AlertCircle className="w-5 h-5 text-amber-500" title="Email Not Verified" />
+                  <AlertCircle className="w-4 h-4 sm:w-5 sm:h-5 text-amber-500 flex-shrink-0" title="Email Not Verified" />
                 )}
               </div>
               
@@ -136,16 +136,16 @@ export default function AccountModal({
                 <button
                   onClick={handleResendVerification}
                   disabled={isAuthLoading}
-                  className="mt-3 w-full text-xs text-amber-600 hover:text-amber-700 font-medium flex items-center justify-center space-x-1"
+                  className="mt-3 w-full text-xs sm:text-sm text-amber-600 hover:text-amber-700 font-medium flex items-center justify-center space-x-1"
                 >
-                  <AlertCircle className="w-3 h-3" />
+                  <AlertCircle className="w-3 h-3 sm:w-4 sm:h-4" />
                   <span>Resend verification email</span>
                 </button>
               )}
               
               {isGoogleUser && (
-                <p className="mt-2 text-xs text-emerald-600 font-medium flex items-center justify-center space-x-1">
-                  <CheckCircle2 className="w-3 h-3" />
+                <p className="mt-2 text-xs sm:text-sm text-emerald-600 font-medium flex items-center justify-center space-x-1">
+                  <CheckCircle2 className="w-3 h-3 sm:w-4 sm:h-4" />
                   <span>Signed in with Google - verified</span>
                 </p>
               )}
@@ -164,12 +164,12 @@ export default function AccountModal({
         ) : (
           // Logged out view - Auth forms
           <div className="space-y-4">
-            <div className="text-center mb-6">
-              <div className="w-12 h-12 bg-emerald-100 text-emerald-600 rounded-xl flex items-center justify-center mx-auto mb-3">
-                <LogIn className="w-6 h-6" />
+            <div className="text-center mb-4 sm:mb-6">
+              <div className="w-10 h-10 sm:w-12 sm:h-12 bg-emerald-100 text-emerald-600 rounded-xl flex items-center justify-center mx-auto mb-3">
+                <LogIn className="w-5 h-5 sm:w-6 sm:h-6" />
               </div>
-              <h3 className="font-bold text-gray-900">{isSignUp ? 'Create Account' : 'Welcome Back'}</h3>
-              <p className="text-xs text-gray-500">{isSignUp ? 'Join TripSplit to start planning with friends.' : 'Log in to access your planned trips.'}</p>
+              <h3 className="font-bold text-gray-900 text-lg sm:text-xl">{isSignUp ? 'Create Account' : 'Welcome Back'}</h3>
+              <p className="text-xs sm:text-sm text-gray-500">{isSignUp ? 'Join TripSplit to start planning with friends.' : 'Log in to access your planned trips.'}</p>
             </div>
 
             <button
@@ -181,14 +181,14 @@ export default function AccountModal({
               <span>{isSignUp ? 'Sign up with Google' : 'Log in with Google'}</span>
             </button>
 
-            <div className="relative my-6 text-center">
+            <div className="relative my-4 sm:my-6 text-center">
               <hr className="border-gray-200" />
-              <span className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 bg-white px-4 text-[10px] font-bold text-gray-400 uppercase">Or continue with email</span>
+              <span className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 bg-white px-3 sm:px-4 text-[10px] font-bold text-gray-400 uppercase">Or continue with email</span>
             </div>
 
-            <form onSubmit={handleAuthSubmit} className="space-y-4">
+            <form onSubmit={handleAuthSubmit} className="space-y-3 sm:space-y-4">
               {authError && (
-                <div className="p-3 bg-red-50 text-red-700 rounded-xl text-xs font-semibold border border-red-200">
+                <div className="p-3 bg-red-50 text-red-700 rounded-xl text-xs sm:text-sm font-semibold border border-red-200">
                   {authError}
                 </div>
               )}
@@ -239,7 +239,7 @@ export default function AccountModal({
                 {isAuthLoading ? 'Please wait...' : isSignUp ? 'Create Account' : 'Log In'}
               </button>
 
-              <div className="text-center text-xs text-gray-600 pt-2">
+              <div className="text-center text-xs sm:text-sm text-gray-600 pt-2">
                 {isSignUp ? 'Already have an account?' : "Don't have an account?"}{' '}
                 <button
                   type="button"

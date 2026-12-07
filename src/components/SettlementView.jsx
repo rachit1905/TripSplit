@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { BarChart3, PieChart, ArrowRight, CheckCircle2, Share2, Download, Sparkles, DollarSign, Wallet, RefreshCw } from 'lucide-react';
+import { BarChart3, PieChart, ArrowRight, CheckCircle2, Share2, Download, Sparkles, DollarSign, Wallet, RefreshCw, Copy, Check } from 'lucide-react';
 import { ResponsiveContainer, PieChart as RePieChart, Pie, Cell, Tooltip, Legend, BarChart, Bar, XAxis, YAxis, CartesianGrid } from 'recharts';
 import confetti from 'canvas-confetti';
 import { computeTripSummary } from '../utils/settlement';
@@ -25,6 +25,14 @@ const CATEGORY_NAMES = {
 export default function SettlementView({ trip, members, expenses }) {
   const summary = computeTripSummary(members, expenses);
   const [settledTxIds, setSettledTxIds] = useState([]);
+  const [copiedJoinCode, setCopiedJoinCode] = useState(false);
+
+  const copyJoinCode = () => {
+    if (!trip?.joinCode) return;
+    navigator.clipboard.writeText(trip.joinCode);
+    setCopiedJoinCode(true);
+    setTimeout(() => setCopiedJoinCode(false), 2000);
+  };
 
   const toggleSettleTransaction = (index) => {
     if (settledTxIds.includes(index)) {
@@ -67,13 +75,13 @@ export default function SettlementView({ trip, members, expenses }) {
     <div className="max-w-6xl mx-auto px-4 py-8">
       
       {/* Banner */}
-      <div className="bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 rounded-2xl p-6 text-white shadow-lg mb-8 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <div className="flex items-center space-x-2 text-emerald-100 text-sm font-semibold uppercase tracking-wider mb-1">
-            <BarChart3 className="w-4 h-4 text-amber-300" />
+      <div className="bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 rounded-2xl p-4 sm:p-6 text-white shadow-lg mb-8 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center space-x-2 text-emerald-100 text-sm font-semibold uppercase tracking-wider mb-1 flex-wrap gap-2">
+            <BarChart3 className="w-4 h-4 text-amber-300 flex-shrink-0" />
             <span>End-of-Trip Analytics & Minimised Debt Settlement</span>
           </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
+          <h1 className="text-xl sm:text-2xl lg:text-3xl font-extrabold tracking-tight">
             Balances & Settlement Plan
           </h1>
           <p className="text-emerald-100 text-sm mt-1">
@@ -81,41 +89,65 @@ export default function SettlementView({ trip, members, expenses }) {
           </p>
         </div>
 
-        <div className="flex items-center space-x-3">
+        <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 w-full sm:w-auto">
+          {/* Join Code Display - Visible on all screens */}
+          {trip?.joinCode && (
+            <div className="flex items-center space-x-2 bg-white/10 backdrop-blur-sm border border-white/20 rounded-xl px-4 py-3 w-full sm:w-auto">
+              <Share2 className="w-5 h-5 text-amber-300 flex-shrink-0" />
+              <div className="flex items-center space-x-2 min-w-0">
+                <span className="text-xs font-medium text-emerald-100 hidden sm:inline">Share Code:</span>
+                <strong className="font-mono text-base text-white truncate bg-white/5 px-3 py-1 rounded-lg border border-white/10 flex-1 min-w-0">
+                  {trip.joinCode}
+                </strong>
+                <button
+                  onClick={copyJoinCode}
+                  className="flex-shrink-0 p-2 bg-white/10 hover:bg-white/20 rounded-lg text-emerald-100 hover:text-white transition-colors"
+                  title="Copy join code"
+                >
+                  {copiedJoinCode ? (
+                    <Check className="w-4 h-4 text-emerald-400" />
+                  ) : (
+                    <Copy className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+            </div>
+          )}
+
           <button
             onClick={shareWhatsAppSummary}
             className="flex items-center space-x-2 bg-emerald-500 hover:bg-emerald-400 text-white px-4 py-2.5 rounded-xl font-bold shadow-md transition-all text-sm whitespace-nowrap border border-emerald-400"
           >
             <Share2 className="w-4 h-4" />
-            <span>WhatsApp Summary</span>
+            <span className="hidden sm:inline">WhatsApp Summary</span>
           </button>
         </div>
       </div>
 
       {/* Top Stat Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 mb-8">
-        <div className="bg-white rounded-2xl p-5 border border-gray-200 shadow-sm">
-          <div className="text-xs font-semibold text-gray-500 uppercase">Total Trip Cost</div>
-          <div className="text-2xl sm:text-3xl font-black text-gray-900 mt-1">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-6 mb-8">
+        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-200 shadow-sm">
+          <div className="text-[10px] sm:text-xs font-semibold text-gray-500 uppercase">Total Trip Cost</div>
+          <div className="text-xl sm:text-2xl lg:text-3xl font-black text-gray-900 mt-1">
             {trip?.baseCurrency || '₹'}{summary.totalTripCost.toLocaleString()}
           </div>
-          <div className="text-xs text-emerald-600 font-semibold mt-1">across {expenses.length} expenses</div>
+          <div className="text-[10px] sm:text-xs text-emerald-600 font-semibold mt-1">across {expenses.length} expenses</div>
         </div>
 
-        <div className="bg-white rounded-2xl p-5 border border-gray-200 shadow-sm">
-          <div className="text-xs font-semibold text-gray-500 uppercase">Per Person Avg</div>
-          <div className="text-2xl sm:text-3xl font-black text-gray-900 mt-1">
+        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-200 shadow-sm">
+          <div className="text-[10px] sm:text-xs font-semibold text-gray-500 uppercase">Per Person Avg</div>
+          <div className="text-xl sm:text-2xl lg:text-3xl font-black text-gray-900 mt-1">
             {trip?.baseCurrency || '₹'}{Math.round(summary.perPersonSpend).toLocaleString()}
           </div>
-          <div className="text-xs text-gray-500 font-semibold mt-1">among {members.length} members</div>
+          <div className="text-[10px] sm:text-xs text-gray-500 font-semibold mt-1">among {members.length} members</div>
         </div>
 
-        <div className="bg-white rounded-2xl p-5 border border-gray-200 shadow-sm">
-          <div className="text-xs font-semibold text-gray-500 uppercase">Settlement Transactions</div>
-          <div className="text-2xl sm:text-3xl font-black text-indigo-600 mt-1">
+        <div className="bg-white rounded-2xl p-4 sm:p-5 border border-gray-200 shadow-sm">
+          <div className="text-[10px] sm:text-xs font-semibold text-gray-500 uppercase">Settlement Transactions</div>
+          <div className="text-xl sm:text-2xl lg:text-3xl font-black text-indigo-600 mt-1">
             {summary.settlementPlan.length} {summary.settlementPlan.length === 1 ? 'Payment' : 'Payments'}
           </div>
-          <div className="text-xs text-indigo-500 font-semibold mt-1">Minimised from complex circular debts</div>
+          <div className="text-[10px] sm:text-xs text-indigo-500 font-semibold mt-1">Minimised from complex circular debts</div>
         </div>
       </div>
 
@@ -229,27 +261,27 @@ export default function SettlementView({ trip, members, expenses }) {
       </div>
 
       {/* Section 3: Visual Charts (Category Breakdown & Day-Wise Trend) */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 sm:gap-8">
         
         {/* Category Donut Chart */}
-        <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-sm">
-          <h3 className="text-lg font-bold text-gray-900 mb-2 flex items-center space-x-2">
-            <PieChart className="w-5 h-5 text-purple-600" />
+        <div className="bg-white rounded-2xl border border-gray-200 p-4 sm:p-6 shadow-sm">
+          <h3 className="text-base sm:text-lg font-bold text-gray-900 mb-2 flex items-center space-x-2">
+            <PieChart className="w-4 h-4 sm:w-5 sm:h-5 text-purple-600" />
             <span>Category-wise Breakdown</span>
           </h3>
           
           {pieData.length === 0 ? (
-            <div className="text-center py-12 text-gray-400 text-sm">No expenses recorded</div>
+            <div className="text-center py-8 sm:py-12 text-gray-400 text-sm">No expenses recorded</div>
           ) : (
-            <div className="h-64">
+            <div className="h-48 sm:h-64">
               <ResponsiveContainer width="100%" height="100%">
                 <RePieChart>
                   <Pie
                     data={pieData}
                     cx="50%"
                     cy="50%"
-                    innerRadius={50}
-                    outerRadius={80}
+                    innerRadius={40}
+                    outerRadius={70}
                     paddingAngle={5}
                     dataKey="value"
                   >
@@ -266,21 +298,21 @@ export default function SettlementView({ trip, members, expenses }) {
         </div>
 
         {/* Day-Wise Spending Trend */}
-        <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-sm">
-          <h3 className="text-lg font-bold text-gray-900 mb-2 flex items-center space-x-2">
-            <BarChart3 className="w-5 h-5 text-blue-600" />
+        <div className="bg-white rounded-2xl border border-gray-200 p-4 sm:p-6 shadow-sm">
+          <h3 className="text-base sm:text-lg font-bold text-gray-900 mb-2 flex items-center space-x-2">
+            <BarChart3 className="w-4 h-4 sm:w-5 sm:h-5 text-blue-600" />
             <span>Day-wise Spending Trend</span>
           </h3>
 
           {summary.dayWiseSpend.length === 0 ? (
-            <div className="text-center py-12 text-gray-400 text-sm">No expenses recorded</div>
+            <div className="text-center py-8 sm:py-12 text-gray-400 text-sm">No expenses recorded</div>
           ) : (
-            <div className="h-64">
+            <div className="h-48 sm:h-64">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={summary.dayWiseSpend}>
                   <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                  <XAxis dataKey="date" tick={{ fontSize: 11 }} />
-                  <YAxis tick={{ fontSize: 11 }} />
+                  <XAxis dataKey="date" tick={{ fontSize: 10 }} />
+                  <YAxis tick={{ fontSize: 10 }} />
                   <Tooltip formatter={(val) => `${trip?.baseCurrency || '₹'}${val.toLocaleString()}`} />
                   <Bar dataKey="amount" fill="#3b82f6" radius={[6, 6, 0, 0]} />
                 </BarChart>

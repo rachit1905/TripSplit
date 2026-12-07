@@ -6,7 +6,6 @@ export default function Navbar({
   members, 
   currentTab, 
   setCurrentTab, 
-  onLoadDemo, 
   onOpenJoinModal, 
   onOpenAccountModal,
   user, 
@@ -18,11 +17,11 @@ export default function Navbar({
   const [copied, setCopied] = useState(false);
   const [isTripMenuOpen, setIsTripMenuOpen] = useState(false);
   const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false);
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  const [isMobileActionMenuOpen, setIsMobileActionMenuOpen] = useState(false);
   
   const tripMenuRef = useRef(null);
   const accountMenuRef = useRef(null);
-  const mobileMenuRef = useRef(null);
+  const mobileActionMenuRef = useRef(null);
 
   // Click outside to close dropdowns
   useEffect(() => {
@@ -33,8 +32,8 @@ export default function Navbar({
       if (accountMenuRef.current && !accountMenuRef.current.contains(event.target)) {
         setIsAccountMenuOpen(false);
       }
-      if (mobileMenuRef.current && !mobileMenuRef.current.contains(event.target)) {
-        setIsMobileMenuOpen(false);
+      if (mobileActionMenuRef.current && !mobileActionMenuRef.current.contains(event.target)) {
+        setIsMobileActionMenuOpen(false);
       }
     };
 
@@ -54,27 +53,27 @@ export default function Navbar({
   return (
     <header className="bg-white border-b border-gray-200 sticky top-0 z-40 shadow-sm">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex justify-between h-16 items-center">
+        <div className="flex justify-between items-center flex-wrap gap-2 sm:h-16 sm:gap-0">
           
           {/* Logo & Trip Selector */}
-          <div className="flex items-center space-x-4">
-            <div className="flex items-center space-x-2 bg-gradient-to-r from-blue-600 to-indigo-600 text-white px-3 py-2 rounded-xl shadow-md cursor-pointer" onClick={() => setCurrentTab('route')}>
+          <div className="flex items-center space-x-3 min-w-0 flex-1">
+            <div className="flex items-center space-x-2 bg-gradient-to-r from-blue-600 to-indigo-600 text-white px-3 py-2 rounded-xl shadow-md cursor-pointer flex-shrink-0" onClick={() => setCurrentTab('route')}>
               <Compass className="w-6 h-6 animate-pulse" />
               <span className="font-bold text-lg tracking-wide hidden sm:inline">TripSplit</span>
             </div>
 
             {user && (
-              <div className="relative">
+              <div className="relative min-w-0 flex-1">
                 <button 
                   onClick={() => setIsTripMenuOpen(!isTripMenuOpen)}
-                  className="flex items-center space-x-2 px-3 py-1.5 hover:bg-gray-50 rounded-xl transition-colors border border-transparent hover:border-gray-200"
+                  className="flex items-center space-x-2 px-3 py-1.5 hover:bg-gray-50 rounded-xl transition-colors border border-transparent hover:border-gray-200 min-w-0 w-full"
                 >
-                  <div className="flex flex-col text-left">
+                  <div className="flex flex-col text-left min-w-0 flex-1">
                     <div className="flex items-center space-x-2">
-                      <span className="font-bold text-gray-900 text-sm max-w-[150px] truncate">
+                      <span className="font-bold text-gray-900 text-sm truncate">
                         {trip?.name || "Select a Trip"}
                       </span>
-                      <ChevronDown className={`w-4 h-4 text-gray-500 transition-transform ${isTripMenuOpen ? 'rotate-180' : ''}`} />
+                      <ChevronDown className={`w-4 h-4 text-gray-500 transition-transform ${isTripMenuOpen ? 'rotate-180' : ''} flex-shrink-0`} />
                     </div>
                     {trip && (
                       <span className="text-[10px] text-gray-500 truncate">
@@ -82,6 +81,12 @@ export default function Navbar({
                       </span>
                     )}
                   </div>
+                  {/* Mobile: Show join code in trip selector dropdown area */}
+                  {trip?.joinCode && (
+                    <div className="hidden sm:block ml-2 px-2 py-1 bg-gray-100 rounded-lg text-xs font-mono text-gray-700 border border-gray-200">
+                      {trip.joinCode}
+                    </div>
+                  )}
                 </button>
 
                 {isTripMenuOpen && (
@@ -114,7 +119,7 @@ export default function Navbar({
                             </button>
                             <button 
                               onClick={(e) => { e.stopPropagation(); onHandleDeleteTrip(t.id); }}
-                              className="p-1.5 text-gray-300 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-all"
+                              className="p-1.5 text-gray-300 hover:text-red-500 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-all"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -129,21 +134,8 @@ export default function Navbar({
           </div>
 
           {/* Right Side Actions */}
-          <div className="flex items-center space-x-2 sm:space-x-3">
-            {/* Trip-specific actions (only when trip is selected) */}
-            {trip?.joinCode && (
-              <button
-                onClick={copyJoinCode}
-                className="hidden lg:flex items-center space-x-1.5 px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-xs font-medium transition-colors border border-gray-300"
-                title="Copy Join Code"
-              >
-                <Share2 className="w-3.5 h-3.5 text-blue-600" />
-                <span>Code: <strong className="text-gray-900 font-bold">{trip.joinCode}</strong></span>
-                {copied ? <Check className="w-3.5 h-3.5 text-green-600 ml-1" /> : <Copy className="w-3.5 h-3.5 ml-1 text-gray-400" />}
-              </button>
-            )}
-
-            {/* Always visible: Join Trip & Create Trip buttons */}
+          <div className="flex items-center space-x-2 sm:space-x-3 flex-shrink-0">
+            {/* Desktop: Join Trip & Create Trip buttons */}
             <div className="hidden sm:flex items-center space-x-2">
               <button
                 onClick={() => onOpenJoinModal('join')}
@@ -163,25 +155,25 @@ export default function Navbar({
             </div>
 
             {/* Mobile dropdown for Join/Create */}
-            <div ref={mobileMenuRef} className="sm:hidden relative">
+            <div ref={mobileActionMenuRef} className="sm:hidden relative">
               <button
-                onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
+                onClick={() => setIsMobileActionMenuOpen(!isMobileActionMenuOpen)}
                 className="flex items-center space-x-1.5 px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-xs font-semibold transition-colors border border-gray-300"
               >
                 <Users className="w-3.5 h-3.5" />
-                <ChevronDown className={`w-3.5 h-3.5 text-gray-500 transition-transform ${isMobileMenuOpen ? 'rotate-180' : ''}`} />
+                <ChevronDown className={`w-3.5 h-3.5 text-gray-500 transition-transform ${isMobileActionMenuOpen ? 'rotate-180' : ''}`} />
               </button>
-              {isMobileMenuOpen && (
+              {isMobileActionMenuOpen && (
                 <div className="absolute right-0 mt-2 w-40 bg-white border border-gray-100 rounded-xl shadow-2xl py-2 z-50 animate-in fade-in slide-in-from-top-2 duration-200">
                   <button
-                    onClick={() => { onOpenJoinModal('join'); setIsMobileMenuOpen(false); }}
+                    onClick={() => { onOpenJoinModal('join'); setIsMobileActionMenuOpen(false); }}
                     className="w-full flex items-center space-x-2 px-3 py-2 text-left text-gray-700 hover:bg-gray-50 text-xs font-medium"
                   >
                     <Users className="w-4 h-4 text-indigo-600" />
                     <span>Join Trip</span>
                   </button>
                   <button
-                    onClick={() => { onOpenJoinModal('create'); setIsMobileMenuOpen(false); }}
+                    onClick={() => { onOpenJoinModal('create'); setIsMobileActionMenuOpen(false); }}
                     className="w-full flex items-center space-x-2 px-3 py-2 text-left text-gray-700 hover:bg-gray-50 text-xs font-medium"
                   >
                     <Plus className="w-4 h-4 text-blue-600" />
@@ -191,14 +183,17 @@ export default function Navbar({
               )}
             </div>
 
-            {onLoadDemo && (
+            {/* Desktop: Copy Join Code button */}
+            {trip?.joinCode && (
               <button
-                onClick={onLoadDemo}
-                className="flex items-center space-x-1.5 px-3 py-1.5 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white rounded-lg text-xs font-semibold shadow-sm transition-all"
-                title="Load Rajasthan Demo Trip Scenario"
+                onClick={copyJoinCode}
+                className="hidden sm:flex items-center space-x-1.5 px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-xs font-medium transition-colors border border-gray-300"
+                title="Copy Join Code"
               >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span className="hidden md:inline">Load Demo Trip</span>
+                <Share2 className="w-3.5 h-3.5 text-blue-600" />
+                <span>Code: </span>
+                <strong className="text-gray-900 font-bold">{trip.joinCode}</strong>
+                {copied ? <Check className="w-3.5 h-3.5 text-green-600 ml-1" /> : <Copy className="w-3.5 h-3.5 ml-1 text-gray-400" />}
               </button>
             )}
 

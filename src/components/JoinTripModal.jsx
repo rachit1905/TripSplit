@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Users, Key, LogIn, UserPlus, Compass, ArrowRight, X, Trash2, FolderOpen, AlertCircle, CheckCircle2, Plus, Calendar } from 'lucide-react';
+import { Users, Key, LogIn, UserPlus, Compass, ArrowRight, X, AlertCircle, CheckCircle2, Plus, Calendar } from 'lucide-react';
 import { auth, signOut } from '../firebase/config';
 import { useToast } from '../context/ToastContext';
 
@@ -127,8 +127,8 @@ export default function JoinTripModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-      <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 animate-in fade-in zoom-in duration-200 relative">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-2 sm:p-4">
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-4 sm:p-6 animate-in fade-in zoom-in duration-200 relative max-h-[90vh] overflow-y-auto sm:max-h-[calc(100vh-2rem)] mx-auto">
         
         <button
           onClick={onClose}
@@ -137,7 +137,7 @@ export default function JoinTripModal({
           <X className="w-5 h-5" />
         </button>
 
-        {/* Tab Headers - Only Join, Create, My Trips */}
+        {/* Tab Headers - Join Trip & Create Trip */}
         <div className="flex border-b border-gray-100 mb-6 font-semibold text-[10px] sm:text-xs">
           <button
             onClick={() => setActiveTab('join')}
@@ -154,14 +154,6 @@ export default function JoinTripModal({
             }`}
           >
             Create Trip
-          </button>
-          <button
-            onClick={() => setActiveTab('my-trips')}
-            className={`flex-1 py-3 border-b-2 text-center transition-colors ${
-              activeTab === 'my-trips' ? 'border-blue-600 text-blue-600' : 'border-transparent text-gray-500 hover:text-gray-800'
-            }`}
-          >
-            My Trips
           </button>
         </div>
 
@@ -192,7 +184,7 @@ export default function JoinTripModal({
             {user ? (
               isUserVerified ? (
                 <div className="p-3 bg-gray-50 rounded-xl flex items-center space-x-3 text-left border border-gray-100">
-                  <div className="w-10 h-10 bg-blue-600 text-white rounded-full flex items-center justify-center font-bold text-sm">
+                  <div className="w-10 h-10 bg-blue-600 text-white rounded-full flex items-center justify-center font-bold text-sm flex-shrink-0">
                     {user.displayName?.[0] || user.email?.[0]?.toUpperCase()}
                   </div>
                   <div className="flex-1 min-w-0">
@@ -299,43 +291,6 @@ export default function JoinTripModal({
               <p className="text-[10px] text-center text-blue-600 font-medium">Please sign in to create a trip.</p>
             )}
           </form>
-        )}
-
-        {/* Tab 3: My Trips */}
-        {activeTab === 'my-trips' && (
-          <div className="space-y-3 max-h-80 overflow-y-auto pr-1">
-            <h3 className="text-xs font-semibold text-gray-700 uppercase mb-2">Your Saved Trips</h3>
-            {!user ? (
-               <div className="text-center py-10">
-                 <LogIn className="w-10 h-10 text-gray-200 mx-auto mb-2" />
-                 <p className="text-sm text-gray-500">Sign in to see your trips.</p>
-               </div>
-            ) : userTrips.length === 0 ? (
-              <div className="text-center py-10">
-                <FolderOpen className="w-10 h-10 text-gray-200 mx-auto mb-2" />
-                <p className="text-sm text-gray-500">No trips created yet.</p>
-                <button onClick={() => setActiveTab('create')} className="text-xs text-blue-600 font-bold mt-2">Create your first trip</button>
-              </div>
-            ) : (
-              userTrips.map(trip => (
-                <div key={trip.id} className="p-3 border border-gray-100 bg-gray-50 rounded-xl flex items-center justify-between group hover:border-blue-200 transition-colors">
-                  <button 
-                    onClick={() => { onLoadTrip(trip.id); onClose(); }}
-                    className="flex-1 text-left min-w-0"
-                  >
-                    <div className="font-bold text-gray-900 text-sm truncate">{trip.name}</div>
-                    <div className="text-[10px] text-gray-500 truncate">{trip.origin} → {trip.destination}</div>
-                  </button>
-                  <button 
-                    onClick={(e) => { e.stopPropagation(); onDeleteTrip(trip.id); }}
-                    className="p-1.5 text-gray-400 hover:text-red-500 opacity-0 group-hover:opacity-100 transition-all"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              ))
-            )}
-          </div>
         )}
 
       </div>

@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Receipt, Plus, Filter, Tag, Calendar, User, DollarSign, CheckSquare, Square, AlertCircle, Edit3, Trash2, ShieldAlert } from 'lucide-react';
+import { Receipt, Plus, Filter, Tag, Calendar, User, DollarSign, CheckSquare, Square, AlertCircle, Edit3, Trash2, ShieldAlert, Share2, Copy, Check } from 'lucide-react';
 import { isMemberPresentAt } from '../utils/presence';
 import { calculateSplits } from '../utils/settlement';
 import { useToast } from '../context/ToastContext';
@@ -18,6 +18,14 @@ export default function ExpenseTracker({ trip, members, expenses, onSaveExpense,
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingExpense, setEditingExpense] = useState(null);
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState('all');
+  const [copiedJoinCode, setCopiedJoinCode] = useState(false);
+
+  const copyJoinCode = () => {
+    if (!trip?.joinCode) return;
+    navigator.clipboard.writeText(trip.joinCode);
+    setCopiedJoinCode(true);
+    setTimeout(() => setCopiedJoinCode(false), 2000);
+  };
 
   // Expense form state
   const [title, setTitle] = useState('');
@@ -144,13 +152,13 @@ export default function ExpenseTracker({ trip, members, expenses, onSaveExpense,
     <div className="max-w-5xl mx-auto px-4 py-8">
       
       {/* Banner */}
-      <div className="bg-gradient-to-r from-emerald-600 via-teal-600 to-blue-600 rounded-2xl p-6 text-white shadow-lg mb-8 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <div className="flex items-center space-x-2 text-emerald-100 text-sm font-semibold uppercase tracking-wider mb-1">
-            <Receipt className="w-4 h-4 text-amber-300" />
+      <div className="bg-gradient-to-r from-emerald-600 via-teal-600 to-blue-600 rounded-2xl p-4 sm:p-6 text-white shadow-lg mb-8 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center space-x-2 text-emerald-100 text-sm font-semibold uppercase tracking-wider mb-1 flex-wrap gap-2">
+            <Receipt className="w-4 h-4 text-amber-300 flex-shrink-0" />
             <span>Shared Expense Ledger & Smart Split</span>
           </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
+          <h1 className="text-xl sm:text-2xl lg:text-3xl font-extrabold tracking-tight">
             Trip Expenses ({expenses.length})
           </h1>
           <p className="text-emerald-100 text-sm mt-1">
@@ -158,13 +166,39 @@ export default function ExpenseTracker({ trip, members, expenses, onSaveExpense,
           </p>
         </div>
 
-        <button
-          onClick={openAddModal}
-          className="flex items-center space-x-2 bg-white text-emerald-700 hover:bg-emerald-50 px-4 py-2.5 rounded-xl font-bold shadow-md transition-all text-sm whitespace-nowrap"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Add Expense</span>
-        </button>
+        <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 w-full sm:w-auto">
+          {/* Join Code Display - Visible on all screens */}
+          {trip?.joinCode && (
+            <div className="flex items-center space-x-2 bg-white/10 backdrop-blur-sm border border-white/20 rounded-xl px-4 py-3 w-full sm:w-auto">
+              <Share2 className="w-5 h-5 text-amber-300 flex-shrink-0" />
+              <div className="flex items-center space-x-2 min-w-0">
+                <span className="text-xs font-medium text-emerald-100 hidden sm:inline">Share Code:</span>
+                <strong className="font-mono text-base text-white truncate bg-white/5 px-3 py-1 rounded-lg border border-white/10 flex-1 min-w-0">
+                  {trip.joinCode}
+                </strong>
+                <button
+                  onClick={copyJoinCode}
+                  className="flex-shrink-0 p-2 bg-white/10 hover:bg-white/20 rounded-lg text-emerald-100 hover:text-white transition-colors"
+                  title="Copy join code"
+                >
+                  {copiedJoinCode ? (
+                    <Check className="w-4 h-4 text-emerald-400" />
+                  ) : (
+                    <Copy className="w-4 h-4" />
+                  )}
+                </button>
+              </div>
+            </div>
+          )}
+
+          <button
+            onClick={openAddModal}
+            className="flex items-center space-x-2 bg-white text-emerald-700 hover:bg-emerald-50 px-4 py-2.5 rounded-xl font-bold shadow-md transition-all text-sm whitespace-nowrap"
+          >
+            <Plus className="w-4 h-4" />
+            <span className="hidden sm:inline">Add Expense</span>
+          </button>
+        </div>
       </div>
 
       {/* Category Filters */}
@@ -299,8 +333,8 @@ export default function ExpenseTracker({ trip, members, expenses, onSaveExpense,
 
       {/* Add / Edit Expense Modal */}
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4">
-          <div className="bg-white rounded-2xl shadow-xl max-w-lg w-full p-6 animate-in fade-in zoom-in duration-200 max-h-[90vh] overflow-y-auto">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-2 sm:p-4">
+          <div className="bg-white rounded-2xl shadow-xl max-w-lg w-full p-4 sm:p-6 animate-in fade-in zoom-in duration-200 max-h-[90vh] overflow-y-auto sm:max-h-[calc(100vh-2rem)]">
             <h2 className="text-xl font-bold text-gray-900 mb-4">
               {editingExpense ? 'Edit Expense' : 'Add New Shared Expense'}
             </h2>
@@ -373,7 +407,7 @@ export default function ExpenseTracker({ trip, members, expenses, onSaveExpense,
               </div>
 
               {/* Split Type & Fixed Cost Checkbox */}
-              <div className="flex justify-between items-center bg-gray-50 p-3 rounded-xl border border-gray-200">
+              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 bg-gray-50 p-3 rounded-xl border border-gray-200">
                 <div className="flex items-center space-x-3">
                   <label className="text-xs font-semibold text-gray-700 uppercase">Split Type:</label>
                   <select
@@ -423,23 +457,23 @@ export default function ExpenseTracker({ trip, members, expenses, onSaveExpense,
                             : 'bg-white border-gray-200 hover:bg-gray-50'
                         }`}
                       >
-                        <div className="flex items-center space-x-3">
+                        <div className="flex items-center space-x-3 min-w-0">
                           <input
                             type="checkbox"
                             checked={isSelected}
                             onChange={() => {}} // handled by div click
-                            className="w-4 h-4 text-emerald-600 rounded focus:ring-emerald-500"
+                            className="w-4 h-4 text-emerald-600 rounded focus:ring-emerald-500 flex-shrink-0"
                           />
-                          <div>
-                            <div className="text-sm font-semibold text-gray-900 flex items-center space-x-2">
-                              <span>{member.name}</span>
+                          <div className="min-w-0">
+                            <div className="text-sm font-semibold text-gray-900 flex items-center space-x-2 flex-wrap">
+                              <span className="truncate">{member.name}</span>
                               {!isPresent && (
-                                <span className="text-[10px] bg-rose-100 text-rose-800 px-1.5 py-0.5 rounded font-medium border border-rose-200">
+                                <span className="text-[10px] bg-rose-100 text-rose-800 px-1.5 py-0.5 rounded font-medium border border-rose-200 flex-shrink-0">
                                   Inactive on this date
                                 </span>
                               )}
                               {isPresent && (
-                                <span className="text-[10px] bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded font-medium">
+                                <span className="text-[10px] bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded font-medium flex-shrink-0">
                                   Present
                                 </span>
                               )}
@@ -448,7 +482,7 @@ export default function ExpenseTracker({ trip, members, expenses, onSaveExpense,
                         </div>
 
                         {splitType === 'exact' && isSelected && (
-                          <div className="flex items-center space-x-1" onClick={(e) => e.stopPropagation()}>
+                          <div className="flex items-center space-x-1 flex-shrink-0" onClick={(e) => e.stopPropagation()}>
                             <span className="text-xs text-gray-500">{trip?.baseCurrency || '₹'}</span>
                             <input
                               type="number"

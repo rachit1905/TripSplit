@@ -79,9 +79,10 @@
 ## 🐪 Quick Evaluation: Sample Rajasthan Trip Scenario
 
 To test all core requirements instantly:
-1. Click the orange **"Load Demo Trip"** button in the top navigation bar.
-2. This instantly loads the **"Rajasthan Heritage Road Trip"** demo scenario (Delhi ➔ Jaipur ➔ Ajmer ➔ Pushkar ➔ Udaipur) with 4 members (Aman, Riya, Karan, and Neha who joins late on Day 4), fixed hotel bookings, scooter rentals, and category breakdown.
-3. Explore the **Route & Stops**, **Expenses & Split**, **Members & Intervals**, and **Balances & Settlement** tabs.
+1. Create or Log in to your account.
+2. If you have no trips, click the orange **"Load Demo Trip"** button in the dashboard empty state.
+3. This instantly loads the **"Rajasthan Heritage Road Trip"** demo scenario (Delhi ➔ Jaipur ➔ Ajmer ➔ Pushkar ➔ Udaipur) into your account with your own user as a member.
+4. Explore the **Route & Stops**, **Expenses & Split**, **Members & Intervals**, and **Balances & Settlement** tabs.
 
 ---
 
