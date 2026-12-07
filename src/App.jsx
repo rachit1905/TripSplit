@@ -116,6 +116,11 @@ function AppContent() {
   // Load trip data when tripId changes or user logs in
   useEffect(() => {
     if (!currentTripId) {
+      // Clear all trip data when no trip is selected
+      setTrip(null);
+      setStops([]);
+      setExpenses([]);
+      setMembers([]);
       setDataLoaded(true);
       return;
     }
