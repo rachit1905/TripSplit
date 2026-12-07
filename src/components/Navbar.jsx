@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { Compass, Users, MapPin, Receipt, BarChart3, Sparkles, Copy, Check, LogOut, Share2, ChevronDown, Trash2, FolderOpen, Plus, LogIn, UserPlus, Bell } from 'lucide-react';
 
 export default function Navbar({ 
@@ -18,6 +18,29 @@ export default function Navbar({
   const [copied, setCopied] = useState(false);
   const [isTripMenuOpen, setIsTripMenuOpen] = useState(false);
   const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false);
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  
+  const tripMenuRef = useRef(null);
+  const accountMenuRef = useRef(null);
+  const mobileMenuRef = useRef(null);
+
+  // Click outside to close dropdowns
+  useEffect(() => {
+    const handleClickOutside = (event) => {
+      if (tripMenuRef.current && !tripMenuRef.current.contains(event.target)) {
+        setIsTripMenuOpen(false);
+      }
+      if (accountMenuRef.current && !accountMenuRef.current.contains(event.target)) {
+        setIsAccountMenuOpen(false);
+      }
+      if (mobileMenuRef.current && !mobileMenuRef.current.contains(event.target)) {
+        setIsMobileMenuOpen(false);
+      }
+    };
+
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
 
   const copyJoinCode = () => {
     if (!trip?.joinCode) return;
@@ -62,7 +85,7 @@ export default function Navbar({
                 </button>
 
                 {isTripMenuOpen && (
-                  <div className="absolute top-full mt-2 left-0 w-64 bg-white border border-gray-100 rounded-2xl shadow-2xl py-3 z-50 animate-in fade-in slide-in-from-top-2 duration-200">
+                  <div ref={tripMenuRef} className="absolute top-full mt-2 left-0 w-64 bg-white border border-gray-100 rounded-2xl shadow-2xl py-3 z-50 animate-in fade-in slide-in-from-top-2 duration-200">
                     <div className="px-4 mb-2 flex items-center justify-between">
                       <span className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">My Trips</span>
                       <button 
@@ -140,25 +163,25 @@ export default function Navbar({
             </div>
 
             {/* Mobile dropdown for Join/Create */}
-            <div className="sm:hidden relative">
+            <div ref={mobileMenuRef} className="sm:hidden relative">
               <button
-                onClick={() => setIsAccountMenuOpen(!isAccountMenuOpen)}
+                onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
                 className="flex items-center space-x-1.5 px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-xs font-semibold transition-colors border border-gray-300"
               >
                 <Users className="w-3.5 h-3.5" />
-                <ChevronDown className={`w-3.5 h-3.5 text-gray-500 transition-transform ${isAccountMenuOpen ? 'rotate-180' : ''}`} />
+                <ChevronDown className={`w-3.5 h-3.5 text-gray-500 transition-transform ${isMobileMenuOpen ? 'rotate-180' : ''}`} />
               </button>
-              {isAccountMenuOpen && (
+              {isMobileMenuOpen && (
                 <div className="absolute right-0 mt-2 w-40 bg-white border border-gray-100 rounded-xl shadow-2xl py-2 z-50 animate-in fade-in slide-in-from-top-2 duration-200">
                   <button
-                    onClick={() => { onOpenJoinModal('join'); setIsAccountMenuOpen(false); }}
+                    onClick={() => { onOpenJoinModal('join'); setIsMobileMenuOpen(false); }}
                     className="w-full flex items-center space-x-2 px-3 py-2 text-left text-gray-700 hover:bg-gray-50 text-xs font-medium"
                   >
                     <Users className="w-4 h-4 text-indigo-600" />
                     <span>Join Trip</span>
                   </button>
                   <button
-                    onClick={() => { onOpenJoinModal('create'); setIsAccountMenuOpen(false); }}
+                    onClick={() => { onOpenJoinModal('create'); setIsMobileMenuOpen(false); }}
                     className="w-full flex items-center space-x-2 px-3 py-2 text-left text-gray-700 hover:bg-gray-50 text-xs font-medium"
                   >
                     <Plus className="w-4 h-4 text-blue-600" />
@@ -203,7 +226,7 @@ export default function Navbar({
               </button>
 
               {isAccountMenuOpen && (
-                <div className="absolute right-0 mt-2 w-48 bg-white border border-gray-100 rounded-xl shadow-2xl py-2 z-50 animate-in fade-in slide-in-from-top-2 duration-200">
+                <div ref={accountMenuRef} className="absolute right-0 mt-2 w-48 bg-white border border-gray-100 rounded-xl shadow-2xl py-2 z-50 animate-in fade-in slide-in-from-top-2 duration-200">
                   {user ? (
                     <>
                       <div className="px-3 py-2 border-b border-gray-100">
