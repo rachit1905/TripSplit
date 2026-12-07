@@ -1,6 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Users, Key, LogIn, UserPlus, Compass, ArrowRight, X, Trash2, FolderOpen } from 'lucide-react';
-import { auth, createUserWithEmailAndPassword, signInWithEmailAndPassword, updateProfile } from '../firebase/config';
+import { auth, createUserWithEmailAndPassword, signInWithEmailAndPassword, updateProfile, signInWithPopup, GoogleAuthProvider, sendEmailVerification } from '../firebase/config';
 
 export default function JoinTripModal({ 
   isOpen, 
@@ -10,54 +10,66 @@ export default function JoinTripModal({
   userTrips = [], 
   onLoadTrip, 
   onDeleteTrip,
-  defaultActiveTab = 'join'
+  defaultActiveTab = 'join',
+  user
 }) {
   const [activeTab, setActiveTab] = useState(defaultActiveTab);
   const [joinCode, setJoinCode] = useState('');
-  const [joinName, setJoinName] = useState('');
-  const [joinEmail, setJoinEmail] = useState('');
+  
+  // Trip creation states
   const [tripName, setTripName] = useState('');
   const [origin, setOrigin] = useState('');
   const [destination, setDestination] = useState('');
   const [startDate, setStartDate] = useState('2026-03-01');
   const [endDate, setEndDate] = useState('2026-03-06');
   const [baseCurrency, setBaseCurrency] = useState('₹');
+
+  // Auth states
   const [authEmail, setAuthEmail] = useState('');
   const [authPassword, setAuthPassword] = useState('');
   const [authName, setAuthName] = useState('');
   const [isSignUp, setIsSignUp] = useState(true);
   const [authError, setAuthError] = useState('');
+  const [isAuthLoading, setIsAuthLoading] = useState(false);
 
-  // Sync with defaultActiveTab when modal opens
+  const prevIsOpenRef = useRef(isOpen);
+  const prevDefaultTabRef = useRef(defaultActiveTab);
+
+  // Sync activeTab when modal opens or defaultActiveTab changes while open
   useEffect(() => {
-    if (isOpen) {
+    const wasClosed = !prevIsOpenRef.current;
+    const tabChanged = prevDefaultTabRef.current !== defaultActiveTab;
+    
+    if (isOpen && (wasClosed || tabChanged)) {
       setActiveTab(defaultActiveTab);
     }
+    
+    prevIsOpenRef.current = isOpen;
+    prevDefaultTabRef.current = defaultActiveTab;
   }, [isOpen, defaultActiveTab]);
 
   if (!isOpen) return null;
 
   const handleJoinSubmit = async (e) => {
     e.preventDefault();
-    if (!joinCode.trim() || !joinName.trim()) return;
+    if (!user) {
+      alert("Please sign in to join a trip!");
+      setActiveTab('auth');
+      return;
+    }
+    if (!joinCode.trim()) return;
 
-    await onJoinTripWithCode(joinCode.toUpperCase(), {
-      name: joinName,
-      email: joinEmail || `${joinName.toLowerCase().replace(/\s+/g, '')}@example.com`,
-      role: 'member',
-      intervals: [
-        {
-          intervalId: 'int_' + Math.random().toString(36).substr(2, 6),
-          joinedAt: new Date().toISOString(),
-          leftAt: null
-        }
-      ]
-    });
+    await onJoinTripWithCode(joinCode.toUpperCase());
     onClose();
   };
 
   const handleCreateSubmit = async (e) => {
     e.preventDefault();
+    if (!user) {
+      alert("Please sign in to create a trip!");
+      setActiveTab('auth');
+      return;
+    }
     if (!tripName.trim() || !origin.trim() || !destination.trim()) return;
 
     await onCreateNewTrip({
@@ -74,13 +86,20 @@ export default function JoinTripModal({
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
     setAuthError('');
+    setIsAuthLoading(true);
     try {
       if (isSignUp) {
         const res = await createUserWithEmailAndPassword(auth, authEmail, authPassword);
         if (authName) {
           await updateProfile(res.user, { displayName: authName });
         }
-        alert("Account created successfully!");
+        try {
+          await sendEmailVerification(res.user);
+          alert("Account created successfully! A verification email has been sent to your inbox. Please verify your email.");
+        } catch (verifErr) {
+          console.warn("Email verification could not be sent:", verifErr);
+          alert("Account created successfully!");
+        }
       } else {
         await signInWithEmailAndPassword(auth, authEmail, authPassword);
         alert("Logged in successfully!");
@@ -88,6 +107,23 @@ export default function JoinTripModal({
       setActiveTab('join');
     } catch (err) {
       setAuthError(err.message || 'Authentication error');
+    } finally {
+      setIsAuthLoading(false);
+    }
+  };
+
+  const handleGoogleSignIn = async () => {
+    setAuthError('');
+    setIsAuthLoading(true);
+    try {
+      const provider = new GoogleAuthProvider();
+      await signInWithPopup(auth, provider);
+      alert("Signed in with Google successfully!");
+      setActiveTab('join');
+    } catch (err) {
+      setAuthError(err.message || 'Google authentication error');
+    } finally {
+      setIsAuthLoading(false);
     }
   };
 
@@ -140,36 +176,49 @@ export default function JoinTripModal({
 
         {/* Tab 1: Join Trip with Code */}
         {activeTab === 'join' && (
-          <form onSubmit={handleJoinSubmit} className="space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Trip Join Code</label>
+          <form onSubmit={handleJoinSubmit} className="space-y-4 text-center">
+            <div className="w-16 h-16 bg-blue-100 text-blue-600 rounded-2xl flex items-center justify-center mx-auto mb-2">
+              <Users className="w-8 h-8" />
+            </div>
+            <h3 className="font-bold text-gray-900">Join a Trip</h3>
+            <p className="text-xs text-gray-500">Enter the unique 8-character trip code to join your group.</p>
+            
+            <div className="text-left mt-4">
+              <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1 tracking-wider">Join Code</label>
               <input
                 type="text"
                 required
                 value={joinCode}
                 onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
                 placeholder="e.g. RAJ2026"
-                className="w-full px-4 py-2 border border-gray-300 rounded-xl font-mono text-center tracking-widest text-lg font-bold uppercase focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                className="w-full px-4 py-3 border border-gray-200 rounded-xl font-mono text-center tracking-[0.3em] text-xl font-black uppercase focus:ring-2 focus:ring-blue-500 focus:outline-none focus:border-blue-500"
               />
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Your Full Name</label>
-              <input
-                type="text"
-                required
-                value={joinName}
-                onChange={(e) => setJoinName(e.target.value)}
-                placeholder="e.g. Neha Sharma"
-                className="w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none text-sm"
-              />
-            </div>
+            {user ? (
+              <div className="p-3 bg-gray-50 rounded-xl flex items-center space-x-3 text-left border border-gray-100">
+                <div className="w-10 h-10 bg-blue-600 text-white rounded-full flex items-center justify-center font-bold text-sm">
+                  {user.displayName?.[0] || user.email?.[0]?.toUpperCase()}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <div className="text-xs font-bold text-gray-900 truncate">Joining as {user.displayName || user.email?.split('@')[0]}</div>
+                  <div className="text-[10px] text-gray-500 truncate">{user.email}</div>
+                </div>
+              </div>
+            ) : (
+              <div className="p-4 bg-amber-50 text-amber-700 rounded-xl text-xs font-semibold border border-amber-100">
+                You must sign in to join a trip.
+              </div>
+            )}
 
             <button
               type="submit"
-              className="w-full py-3 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-xl shadow-md transition-colors text-sm flex items-center justify-center space-x-2"
+              disabled={!user}
+              className={`w-full py-4 rounded-xl font-bold shadow-lg transition-all flex items-center justify-center space-x-2 text-sm ${
+                user ? 'bg-blue-600 hover:bg-blue-700 text-white shadow-blue-200' : 'bg-gray-200 text-gray-400 cursor-not-allowed'
+              }`}
             >
-              <span>Join Trip Now</span>
+              <span>Join Group Trip</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </form>
@@ -217,22 +266,35 @@ export default function JoinTripModal({
 
             <button
               type="submit"
-              className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl shadow-md transition-colors text-sm flex items-center justify-center space-x-2"
+              disabled={!user}
+              className={`w-full py-3 rounded-xl font-bold shadow-md transition-colors text-sm flex items-center justify-center space-x-2 ${
+                user ? 'bg-indigo-600 hover:bg-indigo-700 text-white' : 'bg-gray-200 text-gray-400 cursor-not-allowed'
+              }`}
             >
               <span>Create New Trip</span>
               <Compass className="w-4 h-4" />
             </button>
+            {!user && (
+              <p className="text-[10px] text-center text-amber-600 font-medium">Please sign in to create a trip.</p>
+            )}
           </form>
         )}
 
         {/* Tab 3: My Trips */}
         {activeTab === 'my-trips' && (
           <div className="space-y-3 max-h-80 overflow-y-auto pr-1">
-            <h3 className="text-xs font-semibold text-gray-700 uppercase mb-2">Saved Trips</h3>
-            {userTrips.length === 0 ? (
+            <h3 className="text-xs font-semibold text-gray-700 uppercase mb-2">Your Saved Trips</h3>
+            {!user ? (
+               <div className="text-center py-10">
+                 <LogIn className="w-10 h-10 text-gray-200 mx-auto mb-2" />
+                 <p className="text-sm text-gray-500">Sign in to see your trips.</p>
+                 <button onClick={() => setActiveTab('auth')} className="text-xs text-blue-600 font-bold mt-2">Go to Login</button>
+               </div>
+            ) : userTrips.length === 0 ? (
               <div className="text-center py-10">
                 <FolderOpen className="w-10 h-10 text-gray-200 mx-auto mb-2" />
                 <p className="text-sm text-gray-500">No trips created yet.</p>
+                <button onClick={() => setActiveTab('create')} className="text-xs text-blue-600 font-bold mt-2">Create your first trip</button>
               </div>
             ) : (
               userTrips.map(trip => (
@@ -258,69 +320,94 @@ export default function JoinTripModal({
 
         {/* Tab 4: Account */}
         {activeTab === 'auth' && (
-          <form onSubmit={handleAuthSubmit} className="space-y-4">
-            {authError && (
-              <div className="p-3 bg-red-50 text-red-700 rounded-xl text-xs font-semibold border border-red-200">
-                {authError}
+          <div className="space-y-4">
+            <div className="text-center mb-6">
+              <div className="w-12 h-12 bg-emerald-100 text-emerald-600 rounded-xl flex items-center justify-center mx-auto mb-3">
+                <LogIn className="w-6 h-6" />
               </div>
-            )}
-
-            {isSignUp && (
-              <div>
-                <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Full Name</label>
-                <input
-                  type="text"
-                  required
-                  value={authName}
-                  onChange={(e) => setAuthName(e.target.value)}
-                  placeholder="e.g. Aman Sharma"
-                  className="w-full px-4 py-2 border border-gray-300 rounded-xl text-sm"
-                />
-              </div>
-            )}
-
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Email</label>
-              <input
-                type="email"
-                required
-                value={authEmail}
-                onChange={(e) => setAuthEmail(e.target.value)}
-                placeholder="user@example.com"
-                className="w-full px-4 py-2 border border-gray-300 rounded-xl text-sm"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Password</label>
-              <input
-                type="password"
-                required
-                value={authPassword}
-                onChange={(e) => setAuthPassword(e.target.value)}
-                placeholder="••••••••"
-                className="w-full px-4 py-2 border border-gray-300 rounded-xl text-sm"
-              />
+              <h3 className="font-bold text-gray-900">{isSignUp ? 'Create Account' : 'Welcome Back'}</h3>
+              <p className="text-xs text-gray-500">{isSignUp ? 'Join TripSplit to start planning with friends.' : 'Log in to access your planned trips.'}</p>
             </div>
 
             <button
-              type="submit"
-              className="w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow-md transition-colors text-sm"
+              onClick={handleGoogleSignIn}
+              disabled={isAuthLoading}
+              className="w-full py-3 bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 font-bold rounded-xl shadow-sm transition-all text-sm flex items-center justify-center space-x-3 mb-4"
             >
-              {isSignUp ? 'Create Firebase Account' : 'Log In'}
+              <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" className="w-4 h-4" alt="Google" />
+              <span>{isSignUp ? 'Sign up with Google' : 'Log in with Google'}</span>
             </button>
 
-            <div className="text-center text-xs text-gray-600 pt-2">
-              {isSignUp ? 'Already have an account?' : "Don't have an account?"}{' '}
-              <button
-                type="button"
-                onClick={() => setIsSignUp(!isSignUp)}
-                className="text-blue-600 font-bold underline"
-              >
-                {isSignUp ? 'Log In' : 'Sign Up'}
-              </button>
+            <div className="relative my-6 text-center">
+              <hr className="border-gray-200" />
+              <span className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 bg-white px-4 text-[10px] font-bold text-gray-400 uppercase">Or continue with email</span>
             </div>
-          </form>
+
+            <form onSubmit={handleAuthSubmit} className="space-y-4">
+              {authError && (
+                <div className="p-3 bg-red-50 text-red-700 rounded-xl text-xs font-semibold border border-red-200">
+                  {authError}
+                </div>
+              )}
+
+              {isSignUp && (
+                <div>
+                  <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Full Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={authName}
+                    onChange={(e) => setAuthName(e.target.value)}
+                    placeholder="e.g. Aman Sharma"
+                    className="w-full px-4 py-2 border border-gray-300 rounded-xl text-sm"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Email</label>
+                <input
+                  type="email"
+                  required
+                  value={authEmail}
+                  onChange={(e) => setAuthEmail(e.target.value)}
+                  placeholder="user@example.com"
+                  className="w-full px-4 py-2 border border-gray-300 rounded-xl text-sm"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Password</label>
+                <input
+                  type="password"
+                  required
+                  value={authPassword}
+                  onChange={(e) => setAuthPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full px-4 py-2 border border-gray-300 rounded-xl text-sm"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={isAuthLoading}
+                className={`w-full py-3 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow-md transition-colors text-sm ${isAuthLoading ? 'opacity-70 cursor-not-allowed' : ''}`}
+              >
+                {isAuthLoading ? 'Please wait...' : isSignUp ? 'Create Firebase Account' : 'Log In'}
+              </button>
+
+              <div className="text-center text-xs text-gray-600 pt-2">
+                {isSignUp ? 'Already have an account?' : "Don't have an account?"}{' '}
+                <button
+                  type="button"
+                  onClick={() => setIsSignUp(!isSignUp)}
+                  className="text-blue-600 font-bold underline"
+                >
+                  {isSignUp ? 'Log In' : 'Sign Up'}
+                </button>
+              </div>
+            </form>
+          </div>
         )}
 
       </div>

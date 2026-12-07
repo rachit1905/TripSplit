@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { auth, onAuthStateChanged, signOut } from './firebase/config';
+import { Compass, Users, Sparkles, MapPin, ArrowRight } from 'lucide-react';
 import Navbar from './components/Navbar';
 import RouteManager from './components/RouteManager';
 import ExpenseTracker from './components/ExpenseTracker';
@@ -32,7 +33,7 @@ export default function App() {
     if (user) {
       const initializeUserTrips = async () => {
         const docs = await dbService.getAllTrips();
-        const myTrips = docs.filter(t => t.creatorUid === user.uid);
+        const myTrips = docs.filter(t => t.creatorUid === user.uid || t.members?.some(m => m.uid === user.uid));
         setUserTrips(myTrips);
         myTrips.forEach(t => tripsRef.current.add(t.id));
         if (myTrips.length > 0 && !currentTripId) {
@@ -46,21 +47,23 @@ export default function App() {
   // Watch for deleted trips
   useEffect(() => {
     const unsubscribe = dbService.onDocumentChange('trips', (trips) => {
+      if (!user) return;
+      
       const deletedIds = [...tripsRef.current];
       const currentIds = trips.map(t => t.id);
       const deletedTripIds = deletedIds.filter(id => !currentIds.includes(id));
       
+      const myTrips = trips.filter(t => t.creatorUid === user.uid || t.members?.some(m => m.uid === user.uid));
+      setUserTrips(myTrips);
+      tripsRef.current = new Set(currentIds);
+
       if (deletedTripIds.includes(currentTripId)) {
-        const remainingTrips = trips.filter(t => t.creatorUid === user?.uid);
-        if (remainingTrips.length > 0) {
-          setCurrentTripId(remainingTrips[0].id);
+        if (myTrips.length > 0) {
+          setCurrentTripId(myTrips[0].id);
         } else {
           setCurrentTripId(null);
         }
       }
-      
-      tripsRef.current = new Set(currentIds);
-      setUserTrips(remainingTrips.filter(t => t.creatorUid === user?.uid));
     });
     return () => unsubscribe();
   }, [user, currentTripId]);
@@ -87,7 +90,7 @@ export default function App() {
   // Initialize demo data on first load if missing (only for demo trip)
   const initializeDemoData = useCallback(async (tripId) => {
     let existingTrip = await dbService.getTrip(tripId);
-    if (!existingTrip) {
+    if (!existingTrip && tripId.startsWith('demo_')) {
       await dbService.saveTrip(tripId, defaultDemoTrip);
       for (const s of defaultDemoStops) {
         await dbService.saveStop(tripId, s.id, s);
@@ -102,31 +105,37 @@ export default function App() {
 
   // Load trip data when tripId changes or user logs in
   useEffect(() => {
-    if (!currentTripId) return;
+    if (!currentTripId) {
+      setDataLoaded(true);
+      return;
+    }
     
     let mounted = true;
+    setDataLoaded(false);
+    setTrip(null); // Reset trip to show loader
     
     const loadTripData = async () => {
       await initializeDemoData(currentTripId);
       
       const unsubMembers = dbService.subscribeMembers(currentTripId, (data) => {
-        if (mounted && data && data.length > 0) setMembers(data);
+        if (mounted) setMembers(data || []);
       });
 
       const unsubStops = dbService.subscribeStops(currentTripId, (data) => {
-        if (mounted && data && data.length > 0) setStops(data);
+        if (mounted) setStops(data || []);
       });
 
       const unsubExpenses = dbService.subscribeExpenses(currentTripId, (data) => {
-        if (mounted && data && data.length > 0) setExpenses(data);
+        if (mounted) setExpenses(data || []);
       });
 
       const tripData = await dbService.getTrip(currentTripId);
-      if (mounted && tripData) {
-        setTrip(tripData);
+      if (mounted) {
+        if (tripData) {
+          setTrip(tripData);
+        }
+        setDataLoaded(true);
       }
-      
-      setDataLoaded(true);
 
       return () => {
         if (unsubMembers) unsubMembers();
@@ -146,6 +155,8 @@ export default function App() {
   const handleLoadDemoTrip = async () => {
     if (!user) {
       alert("Please sign in first to load the demo trip.");
+      setJoinModalActiveTab('auth');
+      setIsJoinModalOpen(true);
       return;
     }
     
@@ -180,7 +191,6 @@ export default function App() {
     }
     
     setCurrentTripId(demoId);
-    setDataLoaded(false);
     setIsJoinModalOpen(false);
     alert("Demo Trip Loaded! You're the organizer. Add stops, expenses, and invite friends with the join code.");
   };
@@ -218,7 +228,11 @@ export default function App() {
   };
 
   // Join Code & Create Trip Modal Actions
-  const handleJoinTripWithCode = async (code, memberData) => {
+  const handleJoinTripWithCode = async (code) => {
+    if (!user) {
+      alert("Please sign in first.");
+      return;
+    }
     const allTrips = await dbService.getAllTrips();
     const targetTrip = allTrips.find(t => t.joinCode?.toUpperCase() === code.trim());
     
@@ -227,14 +241,29 @@ export default function App() {
       return;
     }
 
+    const memberData = {
+      name: user.displayName || user.email?.split('@')[0] || 'Traveler',
+      email: user.email,
+      uid: user.uid,
+      role: 'member',
+      avatarColor: user.photoURL || '#2563eb',
+      intervals: [
+        {
+          intervalId: 'int_' + Math.random().toString(36).substr(2, 6),
+          joinedAt: new Date().toISOString(),
+          leftAt: null
+        }
+      ]
+    };
+
     await dbService.addMember(targetTrip.id, memberData);
-    alert(`Successfully joined ${targetTrip.name} as ${memberData.name}!`);
+    alert(`Successfully joined ${targetTrip.name}!`);
     
     setCurrentTripId(targetTrip.id);
-    setDataLoaded(false);
   };
 
   const handleCreateNewTrip = async (newTripData) => {
+    if (!user) return;
     const timestamp = Date.now();
     const randomStr = Math.random().toString(36).substr(2, 6);
     const newId = `trip_${timestamp}_${randomStr}`;
@@ -243,7 +272,7 @@ export default function App() {
       ...newTripData, 
       id: newId, 
       joinCode: code, 
-      creatorUid: user?.uid,
+      creatorUid: user.uid,
       status: 'active',
       createdAt: new Date().toISOString()
     };
@@ -251,11 +280,11 @@ export default function App() {
     await dbService.saveTrip(newId, fullTrip);
     
     const adminMember = {
-      name: user?.displayName || user?.email?.split('@')[0] || 'Trip Creator',
-      email: user?.email,
-      uid: user?.uid,
+      name: user.displayName || user.email?.split('@')[0] || 'Trip Creator',
+      email: user.email,
+      uid: user.uid,
       role: 'admin',
-      avatarColor: user?.photoURL || '#2563eb',
+      avatarColor: user.photoURL || '#2563eb',
       intervals: [
         { intervalId: 'int_1', joinedAt: new Date().toISOString(), leftAt: null }
       ]
@@ -263,7 +292,6 @@ export default function App() {
     await dbService.addMember(newId, adminMember);
 
     setCurrentTripId(newId);
-    setDataLoaded(false);
     alert(`Created trip '${newTripData.name}'! Join Code: ${code}`);
     
     const updatedUserTrips = [...userTrips, fullTrip];
@@ -283,7 +311,6 @@ export default function App() {
 
   const handleLoadTrip = async (tripId) => {
     setCurrentTripId(tripId);
-    setDataLoaded(false);
     setIsJoinModalOpen(false);
   };
 
@@ -294,10 +321,8 @@ export default function App() {
     setUserTrips(updatedUserTrips);
     tripsRef.current.delete(tripId);
     if (currentTripId === tripId) {
-      const otherTrips = userTrips.filter(t => t.id !== tripId);
-      if (otherTrips.length > 0) {
-        setCurrentTripId(otherTrips[0].id);
-        setDataLoaded(false);
+      if (updatedUserTrips.length > 0) {
+        setCurrentTripId(updatedUserTrips[0].id);
       } else {
         setCurrentTripId(null);
       }
@@ -330,6 +355,7 @@ export default function App() {
           onLoadTrip={handleLoadTrip}
           onDeleteTrip={handleDeleteTrip}
           defaultActiveTab={joinModalActiveTab}
+          user={user}
         />
       </>
     );
@@ -355,10 +381,70 @@ export default function App() {
 
       {/* Main Content Area */}
       <main className="flex-1">
-        {!dataLoaded && !trip && (
+        {/* Empty State / No Trip Selected */}
+        {!currentTripId && (
+          <div className="max-w-4xl mx-auto px-4 py-16 text-center">
+            <div className="bg-white rounded-3xl p-8 sm:p-12 shadow-xl border border-gray-100">
+              <div className="w-16 h-16 bg-blue-100 text-blue-600 rounded-2xl flex items-center justify-center mx-auto mb-6 shadow-inner">
+                <Compass className="w-8 h-8" />
+              </div>
+              <h2 className="text-2xl sm:text-3xl font-extrabold text-gray-900 mb-3">
+                Welcome, {user.displayName || user.email?.split('@')[0] || 'Traveler'}!
+              </h2>
+              <p className="text-gray-600 max-w-lg mx-auto mb-8 text-base leading-relaxed">
+                You don't have any active trips right now. Get started by creating a new trip, joining an existing trip with a code, or trying our sample Rajasthan trip scenario.
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                <button
+                  onClick={() => { setJoinModalActiveTab('create'); setIsJoinModalOpen(true); }}
+                  className="p-6 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl font-bold shadow-lg transition-all flex flex-col items-center space-y-2 group"
+                >
+                  <Compass className="w-6 h-6 group-hover:scale-110 transition-transform" />
+                  <span>Create New Trip</span>
+                </button>
+                <button
+                  onClick={() => { setJoinModalActiveTab('join'); setIsJoinModalOpen(true); }}
+                  className="p-6 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl font-bold shadow-lg transition-all flex flex-col items-center space-y-2 group"
+                >
+                  <Users className="w-6 h-6 group-hover:scale-110 transition-transform" />
+                  <span>Join with Code</span>
+                </button>
+                <button
+                  onClick={handleLoadDemoTrip}
+                  className="p-6 bg-amber-500 hover:bg-amber-600 text-white rounded-2xl font-bold shadow-lg transition-all flex flex-col items-center space-y-2 group"
+                >
+                  <Sparkles className="w-6 h-6 group-hover:scale-110 transition-transform" />
+                  <span>Load Demo Trip</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Loading Spinner for Selected Trip */}
+        {currentTripId && !dataLoaded && !trip && (
           <div className="max-w-5xl mx-auto px-4 py-20 text-center">
             <div className="w-12 h-12 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
             <p className="text-gray-600">Loading trip data...</p>
+          </div>
+        )}
+
+        {/* Selected Trip Not Found */}
+        {currentTripId && !trip && dataLoaded && (
+          <div className="max-w-xl mx-auto px-4 py-20 text-center">
+            <div className="bg-white rounded-2xl p-8 shadow-md border border-gray-100">
+              <h3 className="text-lg font-bold text-gray-900 mb-2">Trip Not Found</h3>
+              <p className="text-gray-600 text-sm mb-6">The selected trip could not be loaded or may have been deleted.</p>
+              <button
+                onClick={() => {
+                  if (userTrips.length > 0) setCurrentTripId(userTrips[0].id);
+                  else setCurrentTripId(null);
+                }}
+                className="px-6 py-2.5 bg-blue-600 text-white rounded-xl font-bold text-sm"
+              >
+                Select Another Trip
+              </button>
+            </div>
           </div>
         )}
         
@@ -398,13 +484,6 @@ export default function App() {
             expenses={expenses}
           />
         )}
-
-        {trip && !dataLoaded && (
-          <div className="max-w-5xl mx-auto px-4 py-20 text-center">
-            <div className="w-12 h-12 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
-            <p className="text-gray-600">Loading trip data...</p>
-          </div>
-        )}
       </main>
 
       {/* Footer */}
@@ -426,6 +505,7 @@ export default function App() {
         onLoadTrip={handleLoadTrip}
         onDeleteTrip={handleDeleteTrip}
         defaultActiveTab={joinModalActiveTab}
+        user={user}
       />
 
     </div>
