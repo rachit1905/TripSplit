@@ -318,7 +318,21 @@ export default function App() {
 
   // Show landing page for logged out users
   if (!user) {
-    return <LandingPage onSignIn={() => { setJoinModalActiveTab('auth'); setIsJoinModalOpen(true); }} />;
+    return (
+      <>
+        <LandingPage onSignIn={() => { setJoinModalActiveTab('auth'); setIsJoinModalOpen(true); }} />
+        <JoinTripModal
+          isOpen={isJoinModalOpen}
+          onClose={() => setIsJoinModalOpen(false)}
+          onJoinTripWithCode={handleJoinTripWithCode}
+          onCreateNewTrip={handleCreateNewTrip}
+          userTrips={userTrips}
+          onLoadTrip={handleLoadTrip}
+          onDeleteTrip={handleDeleteTrip}
+          defaultActiveTab={joinModalActiveTab}
+        />
+      </>
+    );
   }
 
   return (
