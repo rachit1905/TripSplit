@@ -1,90 +1,140 @@
-# 🐪 TripSplit — Collaborative Group Trip Planner & Smart Expense Settlement Engine
+# TripSplit
 
-**TripSplit** is a feature-rich, collaborative group trip planner designed for complex multi-stop routes, flexible multi-interval participation (late joiners, early exits, and re-joining), and automated debt-simplified expense settlement.
+**TripSplit** is a responsive, real-time collaborative group trip planner and expense settlement web application built with React, Vite, Tailwind CSS, and Firebase.
 
----
-
-## ✨ Key Features & Capabilities
-
-### 1. 🗺️ Multi-Stop Route Planning
-- Support for origin, destination, and **unlimited intermediate stops** (e.g., Delhi ➔ Jaipur ➔ Ajmer ➔ Pushkar ➔ Udaipur).
-- Easily add, remove, edit, and reorder stops mid-trip.
-- **Travel Mode Selector**: Choose between **Train, Bus, Flight, Cab/Car, Bike, and Walking** for every consecutive leg of the journey.
-- Detailed stay duration, arrival/departure timestamps, and stop notes.
-
-### 2. 👥 Collaborative Group & Multi-Interval Presence
-- **Multi-Join / Leave Intervals**: Unlike rigid systems where a guest joins once and leaves once, **TripSplit allows guests to join and leave multiple times** over the course of a trip.
-- **Roles**: Trip Admins (manage members and route/settings) vs. Members.
-- **Smart Expense Auto-Suggestion**: When recording an expense, the app automatically detects who was present on that date using their intervals.
-- **Manual Override**: Admins can explicitly include or exclude any member (e.g. charging a left member for a pre-booked hotel or fixed upfront cost).
-
-### 3. 💸 Smart Expense Tracking & Settlement
-- Categories: Hotel & Stay, Food & Dining, Transport, Activities, Shopping, and Other.
-- **Split Types**: Equal split among selected participants and Exact amounts per person.
-- **Zero-Loss Rounding**: Automatic cent/paise distribution ensures split amounts add up **exactly** to the expense total.
-- **Debt Simplification (Greedy Algorithm)**: Automatically calculates net running balances and generates a minimized transaction settlement plan (eliminating circular debts like $A \to B \to C \to A$).
-- **Interactive Settlement**: "Mark Settled" toggles with festive celebratory confetti and WhatsApp summary export.
+Live Demo: [tripsplit-rachit.web.app](https://tripsplit-rachit.web.app)
 
 ---
 
-## 🛠️ Tech Stack
+## Key Features
 
-- **Frontend**: React.js (Vite template for ultra-fast performance)
-- **Styling**: Tailwind CSS & Lucide Icons
-- **Realtime Database**: Firebase Firestore (`onSnapshot` real-time sync listeners) + LocalStorage offline fallback
-- **Authentication**: Firebase Auth (Email / Password)
-- **Data Visualization**: Recharts (Pie/Donut charts & Bar charts)
-- **Celebration**: Canvas Confetti
+### 1. Authentication & Invite Links
+- **Email/Password & Google Sign-In**: Account creation, sign-in, and Google OAuth via Firebase Authentication (`src/components/AccountModal.jsx`).
+- **Email Verification Gate**: Creating or joining trips requires a verified email (Google accounts are verified automatically; email/password users receive a verification email with resend support).
+- **Shareable Invite Links (`?join=CODE`)**: Copyable join codes and invite URLs work for both signed-in and logged-out visitors—pending invite codes persist in `localStorage` across authentication and auto-open the Join modal once verified.
+- **Smooth Boot Loading**: Waits for Firebase Auth, user trip list, and initial trip data before rendering the dashboard so there are no intermediate landing or empty-state flashes.
 
----
+### 2. Trip Lifecycle & Access Rules
+- **Create, Edit & Demo Trips**: Create trips with name, origin, destination, start/end dates, and base currency (`₹`, `$`, `€`, `£`), generating a unique `TRIPxxxx` join code and seeding 3 default round-trip stops (`Origin → Destination → Origin (Return)`). Creators can edit trip metadata anytime, or load a pre-populated **Rajasthan Heritage Road Trip** sample scenario.
+- **My Trips Switcher**: Lists all trips a user created or joined (`creatorUid` / `memberUids`).
+- **Leave Early & Safe Group Deletion**:
+  - Any active member—including the creator/admin—can leave a trip early, recording their exit timestamp while keeping the trip in **My Trips** until all balances are settled.
+  - Non-creators who have left can remove the trip from their **My Trips** list only once all settlements are complete.
+  - Only the trip creator can delete a group, and only after the trip has ended (past the last stop's arrival time) and all dues are settled (batch-deleting `members`, `stops`, `expenses`, and `settlements` subcollections).
 
-## ⚙️ Setup & Installation Guide
+### 3. Multi-Stop Route Planning (Admin-Controlled)
+- **Ordered Timeline**: Manage origin, destination, return stop, and unlimited intermediate stops (`src/components/RouteManager.jsx`).
+- **Position Insertion & Travel Modes**: Insert stops at any position in the route (defaulting arrival time 1 hour after the preceding stop's arrival) and choose travel modes (`Train`, `Bus`, `Flight`, `Cab / Car`, `Bike`, `Walking`, or `None`).
+- **Automatic Time Recalculation**: Reordering stops (`↑` / `↓`) recalculates sequential arrival times and clamps affected member entry/exit timestamps automatically.
+- **Admin-Only Modifications**: Only trip admins (`role === 'admin'` or `creatorUid`) can add, edit, reorder, or delete stops.
 
-1. **Clone Repository & Install Dependencies**:
-   ```bash
-   git clone https://github.com/your-username/tripsplit.git
-   cd "TripWars Travel Planning Website"
-   npm install
-   ```
+### 4. Group Management & Bounded Entry/Exit Presence
+- **Single Entry & Exit Window**: Each member has one entry time (`joinedAt`) and an optional exit time (`leftAt`), clamped between the first stop's arrival time and the last stop's arrival time (`src/utils/presence.js`). Active members without an early exit automatically remain present until the last stop's arrival.
+- **Roles & Member Actions**: Admins can toggle `Admin` / `Member` roles (enforcing at least one admin) and remove members who are not referenced in existing expenses (`src/components/MemberManager.jsx`).
 
-2. **Configure Environment Variables**:
-   Copy `.env.example` to `.env`:
-   ```bash
-   cp .env.example .env
-   ```
-   Fill in your Firebase project credentials in `.env`:
-   ```env
-   VITE_FIREBASE_API_KEY=your_firebase_api_key_here
-   VITE_FIREBASE_AUTH_DOMAIN=your_project_id.firebaseapp.com
-   VITE_FIREBASE_PROJECT_ID=your_project_id
-   VITE_FIREBASE_STORAGE_BUCKET=your_project_id.appspot.com
-   VITE_FIREBASE_MESSAGING_SENDER_ID=your_messaging_sender_id
-   VITE_FIREBASE_APP_ID=your_app_id
-   ```
-   *(Note: If Firebase keys are not provided, the app automatically runs on a robust LocalStorage simulation mode so evaluators can test instantly without any setup friction).*
+### 5. Smart Expense Splitting
+- **Categories & Search**: Categorize expenses under Hotel & Stay, Food & Dining, Transport, Activities & Tickets, Shopping, or Other, with category filter pills and search by title or payer (`src/components/ExpenseTracker.jsx`).
+- **Presence-Aware Participant Selection**: New expenses default to the current local time and auto-select members present at that timestamp, with manual check/uncheck overrides and a `Fixed Upfront Cost` flag.
+- **Equal & Exact Splits**: Equal splits distribute remainder cents/paise deterministically so shares always sum to the total; Exact splits validate within `0.01`, display the remaining balance live, and offer a one-tap `Fill` button.
+- **Double-Submit Protection**: All add/edit modals lock synchronously during submission to prevent duplicate writes on slow connections.
 
-3. **Run Development Server**:
-   ```bash
-   npm run dev
-   ```
-   Open `http://localhost:3000` in your browser.
-
-4. **Build for Production**:
-   ```bash
-   npm run build
-   ```
+### 6. Settlement Engine, Analytics & Exports
+- **Greedy Debt Simplification**: Computes net balances (`Paid - Consumed`) and generates the minimum number of transfers (`src/utils/settlement.js`).
+- **Admin-Only Settlement Tracking**: Trip admins can toggle `Mark Settled` (with `canvas-confetti` feedback), persisted per transaction in the database; non-admins see read-only `Settled ✔` / `Pending` status (`src/components/SettlementView.jsx`).
+- **Visual Analytics**: Interactive Recharts Donut Chart (spending by category) and Bar Chart (day-wise spending trend), plus a responsive **Who Paid vs Who Consumed** ledger.
+- **Export Options**: Share formatted **WhatsApp** summaries or **Export CSV** containing Trip Summary, chronological Detailed Expenses (with per-member split breakdowns), Member Balances, and Settlement Transfers.
 
 ---
 
-## 🐪 Quick Evaluation: Sample Rajasthan Trip Scenario
+## Tech Stack
 
-To test all core requirements instantly:
-1. Create or Log in to your account.
-2. If you have no trips, click the orange **"Load Demo Trip"** button in the dashboard empty state.
-3. This instantly loads the **"Rajasthan Heritage Road Trip"** demo scenario (Delhi ➔ Jaipur ➔ Ajmer ➔ Pushkar ➔ Udaipur) into your account with your own user as a member.
-4. Explore the **Route & Stops**, **Expenses & Split**, **Members & Intervals**, and **Balances & Settlement** tabs.
+- **Frontend**: React 18, Vite 5
+- **Styling & Icons**: Tailwind CSS 3, Lucide React, `clsx`, `tailwind-merge`
+- **Backend & Hosting**: Firebase v10 (Authentication, Cloud Firestore with `onSnapshot` real-time sync, Firebase Hosting)
+- **Offline Simulation**: Automatic `LocalStorage` fallback (`tripsplit_app_*`) when Firebase env keys are omitted or set to dummy values
+- **Charts & Feedback**: Recharts, Canvas Confetti
 
 ---
 
-## ⚖️ License
-MIT License. Built for PromptWars Hackathon.
+## Project Structure
+
+```text
+├── index.html                  # App entry HTML
+├── firebase.json               # Firebase Hosting config (serves dist/)
+├── .firebaserc                 # Default Firebase project alias
+├── .env.example                # Environment variable template
+├── vite.config.js              # Vite config (dev port 3000)
+└── src/
+    ├── App.jsx                 # Root state, auth/boot flow, trip & member sync
+    ├── firebase/config.js      # Firebase init & demo-mode detection
+    ├── services/db.js          # Unified Firestore & LocalStorage service layer
+    ├── context/
+    │   ├── ConfirmContext.jsx  # Accessible confirmation modal provider
+    │   └── ToastContext.jsx    # Toast notification provider
+    ├── utils/
+    │   ├── date.js             # Local datetime formatting & stop reordering math
+    │   ├── presence.js         # Trip bounds, clamping & member presence checks
+    │   ├── settlement.js       # Split calculation & greedy debt simplification
+    │   └── demoData.js         # Sample Rajasthan trip seed data
+    └── components/
+        ├── LandingPage.jsx     # Public landing page & logged-out invite banner
+        ├── Navbar.jsx          # Responsive header, My Trips menu & tab bar
+        ├── AccountModal.jsx    # Sign-up, sign-in, Google OAuth & verification
+        ├── JoinTripModal.jsx   # Join by code, Create trip & Edit trip modal
+        ├── RouteManager.jsx    # Multi-stop itinerary timeline & admin controls
+        ├── ExpenseTracker.jsx  # Expense ledger, filters, search & split modal
+        ├── MemberManager.jsx   # Member cards, role controls & entry/exit editor
+        └── SettlementView.jsx  # Settlement plan, charts, WhatsApp & CSV export
+```
+
+---
+
+## Firestore Data Model
+
+- `trips/{tripId}`: Trip metadata (`name`, `origin`, `destination`, `startDate`, `endDate`, `baseCurrency`, `joinCode`, `creatorUid`, `memberUids`, `leftUids`, `status`, `createdAt`, `updatedAt`)
+  - `members/{memberId}`: Member profile & single presence window (`name`, `email`, `uid`, `role`, `photoURL`, `avatarColor`, `joinedAt`, `leftAt`)
+  - `stops/{stopId}`: Ordered route stops (`name`, `order`, `arrivalTime`, `travelModeToNext`, `notes`, `isReturn`)
+  - `expenses/{expenseId}`: Expense entries (`title`, `totalAmount`, `category`, `dateTimestamp`, `paidById`, `splitType`, `participantIds`, `exactAmounts`, `isFixedCost`)
+  - `settlements/{txKey}`: Settled transfer records (`fromId`, `fromName`, `toId`, `toName`, `amount`, `markedByUid`, `settledAt`)
+
+---
+
+## Getting Started
+
+### 1. Clone & Install
+
+```bash
+git clone https://github.com/rachit1905/TripSplit.git
+cd TripSplit
+npm install
+```
+
+### 2. Configure Firebase (Optional)
+
+Copy `.env.example` to `.env` and fill in your Firebase Web App credentials:
+
+```env
+VITE_FIREBASE_API_KEY=your_firebase_api_key_here
+VITE_FIREBASE_AUTH_DOMAIN=your_project_id.firebaseapp.com
+VITE_FIREBASE_PROJECT_ID=your_project_id
+VITE_FIREBASE_STORAGE_BUCKET=your_project_id.appspot.com
+VITE_FIREBASE_MESSAGING_SENDER_ID=your_messaging_sender_id
+VITE_FIREBASE_APP_ID=your_app_id
+```
+
+> If `VITE_FIREBASE_API_KEY` is omitted or contains `Dummy`, TripSplit runs in **LocalStorage demo mode** automatically without requiring Firebase setup.
+
+### 3. Available Scripts
+
+| Command | Description |
+| --- | --- |
+| `npm run dev` | Starts the Vite dev server on `http://localhost:3000` |
+| `npm run build` | Builds the production bundle into `dist/` |
+| `npm run preview` | Previews the production build locally |
+
+### 4. Deploy to Firebase Hosting
+
+```bash
+npm run build
+npx firebase-tools deploy --only hosting
+```
