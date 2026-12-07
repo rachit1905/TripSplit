@@ -1,12 +1,12 @@
 import React, { useState } from 'react';
-import { Compass, Users, MapPin, Receipt, BarChart3, Sparkles, Copy, Check, LogOut, Share2, ChevronDown, Trash2, FolderOpen } from 'lucide-react';
+import { Compass, Users, MapPin, Receipt, BarChart3, Sparkles, Copy, Check, LogOut, Share2, ChevronDown, Trash2, FolderOpen, Plus, LogIn, UserPlus } from 'lucide-react';
 
 export default function Navbar({ 
   trip, 
   members, 
   currentTab, 
   setCurrentTab, 
-  onResetDemo, 
+  onLoadDemo, 
   onOpenJoinModal, 
   user, 
   onSignOut,
@@ -16,6 +16,7 @@ export default function Navbar({
 }) {
   const [copied, setCopied] = useState(false);
   const [isTripMenuOpen, setIsTripMenuOpen] = useState(false);
+  const [isAccountMenuOpen, setIsAccountMenuOpen] = useState(false);
 
   const copyJoinCode = () => {
     if (!trip?.joinCode) return;
@@ -23,6 +24,8 @@ export default function Navbar({
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
+
+  const isUserVerified = user?.emailVerified || user?.providerData?.some(p => p.providerId === 'google.com');
 
   return (
     <header className="bg-white border-b border-gray-200 sticky top-0 z-40 shadow-sm">
@@ -62,7 +65,7 @@ export default function Navbar({
                     <div className="px-4 mb-2 flex items-center justify-between">
                       <span className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">My Trips</span>
                       <button 
-                        onClick={() => { onOpenJoinModal(); setIsTripMenuOpen(false); }}
+                        onClick={() => { onOpenJoinModal('join'); setIsTripMenuOpen(false); }}
                         className="text-[10px] font-bold text-blue-600 hover:underline"
                       >
                         + Create/Join
@@ -101,8 +104,9 @@ export default function Navbar({
             )}
           </div>
 
-          {/* Quick Actions */}
+          {/* Right Side Actions */}
           <div className="flex items-center space-x-2 sm:space-x-3">
+            {/* Trip-specific actions (only when trip is selected) */}
             {trip?.joinCode && (
               <button
                 onClick={copyJoinCode}
@@ -115,17 +119,57 @@ export default function Navbar({
               </button>
             )}
 
-            <button
-              onClick={onOpenJoinModal}
-              className="flex items-center space-x-1.5 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-lg text-xs font-semibold transition-colors border border-indigo-200"
-            >
-              <Users className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">Join Trip</span>
-            </button>
-
-            {onResetDemo && (
+            {/* Always visible: Join Trip & Create Trip buttons */}
+            <div className="hidden sm:flex items-center space-x-2">
               <button
-                onClick={onResetDemo}
+                onClick={() => onOpenJoinModal('join')}
+                className="flex items-center space-x-1.5 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-lg text-xs font-semibold transition-colors border border-indigo-200"
+              >
+                <Users className="w-3.5 h-3.5" />
+                <span>Join Trip</span>
+              </button>
+
+              <button
+                onClick={() => onOpenJoinModal('create')}
+                className="flex items-center space-x-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-sm transition-all"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Create Trip</span>
+              </button>
+            </div>
+
+            {/* Mobile dropdown for Join/Create */}
+            <div className="sm:hidden relative">
+              <button
+                onClick={() => setIsAccountMenuOpen(!isAccountMenuOpen)}
+                className="flex items-center space-x-1.5 px-3 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-xs font-semibold transition-colors border border-gray-300"
+              >
+                <Users className="w-3.5 h-3.5" />
+                <ChevronDown className={`w-3.5 h-3.5 text-gray-500 transition-transform ${isAccountMenuOpen ? 'rotate-180' : ''}`} />
+              </button>
+              {isAccountMenuOpen && (
+                <div className="absolute right-0 mt-2 w-40 bg-white border border-gray-100 rounded-xl shadow-2xl py-2 z-50 animate-in fade-in slide-in-from-top-2 duration-200">
+                  <button
+                    onClick={() => { onOpenJoinModal('join'); setIsAccountMenuOpen(false); }}
+                    className="w-full flex items-center space-x-2 px-3 py-2 text-left text-gray-700 hover:bg-gray-50 text-xs font-medium"
+                  >
+                    <Users className="w-4 h-4 text-indigo-600" />
+                    <span>Join Trip</span>
+                  </button>
+                  <button
+                    onClick={() => { onOpenJoinModal('create'); setIsAccountMenuOpen(false); }}
+                    className="w-full flex items-center space-x-2 px-3 py-2 text-left text-gray-700 hover:bg-gray-50 text-xs font-medium"
+                  >
+                    <Plus className="w-4 h-4 text-blue-600" />
+                    <span>Create Trip</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {onLoadDemo && (
+              <button
+                onClick={onLoadDemo}
                 className="flex items-center space-x-1.5 px-3 py-1.5 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600 text-white rounded-lg text-xs font-semibold shadow-sm transition-all"
                 title="Load Rajasthan Demo Trip Scenario"
               >
@@ -134,16 +178,88 @@ export default function Navbar({
               </button>
             )}
 
-            {user && (
+            {/* Account Menu - Separated from Join/Create */}
+            <div className="relative">
               <button
-                onClick={onSignOut}
-                className="flex items-center space-x-1.5 px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 rounded-lg text-xs font-semibold transition-colors border border-red-200"
-                title="Sign Out"
+                onClick={() => setIsAccountMenuOpen(!isAccountMenuOpen)}
+                className="flex items-center space-x-1.5 px-3 py-1.5 bg-gray-50 hover:bg-gray-100 text-gray-700 rounded-lg text-xs font-semibold transition-colors border border-gray-200"
               >
-                <LogOut className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Sign Out</span>
+                {user ? (
+                  <>
+                    <div className="w-6 h-6 bg-gradient-to-r from-blue-500 to-indigo-600 rounded-full flex items-center justify-center text-white text-xs font-bold">
+                      {user.displayName?.[0] || user.email?.[0]?.toUpperCase()}
+                    </div>
+                    <span className="hidden sm:inline max-w-[100px] truncate">{user.displayName || user.email?.split('@')[0]}</span>
+                    <ChevronDown className={`w-3.5 h-3.5 text-gray-500 transition-transform ${isAccountMenuOpen ? 'rotate-180' : ''}`} />
+                  </>
+                ) : (
+                  <>
+                    <LogIn className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Account</span>
+                    <ChevronDown className={`w-3.5 h-3.5 text-gray-500 transition-transform ${isAccountMenuOpen ? 'rotate-180' : ''}`} />
+                  </>
+                )}
               </button>
-            )}
+
+              {isAccountMenuOpen && (
+                <div className="absolute right-0 mt-2 w-48 bg-white border border-gray-100 rounded-xl shadow-2xl py-2 z-50 animate-in fade-in slide-in-from-top-2 duration-200">
+                  {user ? (
+                    <>
+                      <div className="px-3 py-2 border-b border-gray-100">
+                        <p className="text-xs font-bold text-gray-900 truncate">{user.displayName || 'User'}</p>
+                        <p className="text-[10px] text-gray-500 truncate">{user.email}</p>
+                        {!user.emailVerified && !user.providerData?.some(p => p.providerId === 'google.com') && (
+                          <p className="text-[10px] text-amber-600 mt-1 flex items-center space-x-1">
+                            <span className="w-2.5 h-2.5" /> Email not verified
+                          </p>
+                        )}
+                      </div>
+                      
+                      <button
+                        onClick={() => { onOpenJoinModal('join'); setIsAccountMenuOpen(false); }}
+                        className="w-full flex items-center space-x-2 px-3 py-2 text-left text-gray-700 hover:bg-gray-50 text-xs font-medium"
+                        disabled={!isUserVerified}
+                      >
+                        <Users className={`w-4 h-4 ${!isUserVerified ? 'text-gray-300' : 'text-indigo-600'}`} />
+                        <span className={!isUserVerified ? 'text-gray-400' : ''}>Join Trip</span>
+                        {!isUserVerified && <span className="text-[10px] text-amber-500 ml-auto">Verify email</span>}
+                      </button>
+                      
+                      <button
+                        onClick={() => { onOpenJoinModal('create'); setIsAccountMenuOpen(false); }}
+                        className="w-full flex items-center space-x-2 px-3 py-2 text-left text-gray-700 hover:bg-gray-50 text-xs font-medium"
+                        disabled={!isUserVerified}
+                      >
+                        <Plus className={`w-4 h-4 ${!isUserVerified ? 'text-gray-300' : 'text-blue-600'}`} />
+                        <span className={!isUserVerified ? 'text-gray-400' : ''}>Create Trip</span>
+                        {!isUserVerified && <span className="text-[10px] text-amber-500 ml-auto">Verify email</span>}
+                      </button>
+                      
+                      <div className="border-t border-gray-100 my-1" />
+                      
+                      <button
+                        onClick={onSignOut}
+                        className="w-full flex items-center space-x-2 px-3 py-2 text-left text-red-600 hover:bg-red-50 text-xs font-medium"
+                      >
+                        <LogOut className="w-4 h-4" />
+                        <span>Sign Out</span>
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        onClick={() => { onOpenJoinModal('auth'); setIsAccountMenuOpen(false); }}
+                        className="w-full flex items-center space-x-2 px-3 py-2 text-left text-gray-700 hover:bg-gray-50 text-xs font-medium"
+                      >
+                        <LogIn className="w-4 h-4 text-indigo-600" />
+                        <span>Sign In / Sign Up</span>
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+
           </div>
 
         </div>

@@ -371,7 +371,7 @@ export default function App() {
         currentTab={currentTab}
         setCurrentTab={setCurrentTab}
         onLoadDemo={handleLoadDemoTrip}
-        onOpenJoinModal={() => { setJoinModalActiveTab('join'); setIsJoinModalOpen(true); }}
+        onOpenJoinModal={(tab) => { setJoinModalActiveTab(tab || 'join'); setIsJoinModalOpen(true); }}
         user={user}
         onSignOut={handleSignOut}
         userTrips={userTrips}
