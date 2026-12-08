@@ -54,6 +54,7 @@ export const defaultDemoStops = [
     name: "Delhi (Origin)",
     order: 0,
     arrivalTime: "2026-03-01T08:00",
+    departureTime: "2026-03-01T09:00",
     travelModeToNext: "train",
     notes: "Gathering at New Delhi Railway Station."
   },
@@ -62,6 +63,7 @@ export const defaultDemoStops = [
     name: "Jaipur",
     order: 1,
     arrivalTime: "2026-03-01T14:00",
+    departureTime: "2026-03-03T08:30",
     travelModeToNext: "cab",
     notes: "Amber Fort, Hawa Mahal, and local bazaars."
   },
@@ -70,6 +72,7 @@ export const defaultDemoStops = [
     name: "Ajmer",
     order: 2,
     arrivalTime: "2026-03-03T11:00",
+    departureTime: "2026-03-03T15:00",
     travelModeToNext: "bus",
     notes: "Added mid-trip by group vote! Visiting Ajmer Sharif Dargah."
   },
@@ -78,6 +81,7 @@ export const defaultDemoStops = [
     name: "Pushkar",
     order: 3,
     arrivalTime: "2026-03-03T16:00",
+    departureTime: "2026-03-05T09:00",
     travelModeToNext: "bus",
     notes: "Pushkar Lake sunset and Brahma Temple."
   },
@@ -86,6 +90,7 @@ export const defaultDemoStops = [
     name: "Udaipur (Destination)",
     order: 4,
     arrivalTime: "2026-03-05T15:00",
+    departureTime: "",
     travelModeToNext: null,
     notes: "City Palace boat ride and farewell dinner."
   }
@@ -102,8 +107,7 @@ export const defaultDemoExpenses = [
     splitType: "equal",
     participantIds: ["user_aman", "user_riya", "user_karan"], // Neha wasn't joined yet
     exactAmounts: {},
-    manuallyIncludedMemberIds: [],
-    isFixedCost: true
+    manuallyIncludedMemberIds: []
   },
   {
     id: "exp_2",
@@ -115,8 +119,7 @@ export const defaultDemoExpenses = [
     splitType: "equal",
     participantIds: ["user_aman", "user_riya", "user_karan"], // Neha wasn't joined yet
     exactAmounts: {},
-    manuallyIncludedMemberIds: [],
-    isFixedCost: false
+    manuallyIncludedMemberIds: []
   },
   {
     id: "exp_3",
@@ -128,8 +131,7 @@ export const defaultDemoExpenses = [
     splitType: "equal",
     participantIds: ["user_aman", "user_riya", "user_karan", "user_neha"],
     exactAmounts: {},
-    manuallyIncludedMemberIds: [],
-    isFixedCost: false
+    manuallyIncludedMemberIds: []
   },
   {
     id: "exp_4",
@@ -141,7 +143,6 @@ export const defaultDemoExpenses = [
     splitType: "equal",
     participantIds: ["user_aman", "user_riya", "user_karan", "user_neha"],
     exactAmounts: {},
-    manuallyIncludedMemberIds: [],
-    isFixedCost: false
+    manuallyIncludedMemberIds: []
   }
 ];

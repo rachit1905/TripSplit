@@ -310,29 +310,6 @@ export const dbService = {
     }, { merge: true });
   },
 
-  async removeTripFromUserList(tripId, uid) {
-    if (!uid) return;
-    if (isDemoMode) {
-      const trips = getLocalData('trips', {});
-      if (trips[tripId]) {
-        const existingUids = Array.isArray(trips[tripId].memberUids) ? trips[tripId].memberUids : [];
-        const existingLeft = Array.isArray(trips[tripId].leftUids) ? trips[tripId].leftUids : [];
-        trips[tripId] = {
-          ...trips[tripId],
-          memberUids: existingUids.filter(id => id !== uid),
-          leftUids: existingLeft.filter(id => id !== uid),
-          updatedAt: new Date().toISOString()
-        };
-        setLocalData('trips', trips);
-      }
-      return;
-    }
-    await updateDoc(doc(db, 'trips', tripId), {
-      memberUids: arrayRemove(uid),
-      leftUids: arrayRemove(uid)
-    });
-  },
-
   subscribeMembers(tripId, callback) {
     if (isDemoMode) {
       const key = `trip_${tripId}_members`;
@@ -482,6 +459,9 @@ export const dbService = {
       const updatePayload = { order: idx };
       if (s.arrivalTime !== undefined) {
         updatePayload.arrivalTime = s.arrivalTime;
+      }
+      if (s.departureTime !== undefined) {
+        updatePayload.departureTime = s.departureTime;
       }
       batch.update(doc(db, 'trips', tripId, 'stops', s.id), updatePayload);
     });

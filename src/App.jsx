@@ -12,8 +12,16 @@ import LandingPage from './components/LandingPage';
 import { dbService } from './services/db';
 import { defaultDemoTrip, defaultDemoMembers, defaultDemoStops, defaultDemoExpenses } from './utils/demoData';
 import { areAllSettlementsDone } from './utils/settlement';
-import { toLocalDateTimeInput } from './utils/date';
-import { getMemberEntryExit, getTripTimeBounds, hasTripEnded, clampTimestampToBounds, clampMemberDatesToBounds } from './utils/presence';
+import { toLocalDateTimeInput, shiftDateTimeByDays, setDatePartPreservingTime } from './utils/date';
+import {
+  getMemberEntryExit,
+  getTripTimeBounds,
+  hasTripEnded,
+  areAllMembersLeft,
+  clampTimestampToBounds,
+  clampMemberDatesToBounds,
+  isUserTripAdmin
+} from './utils/presence';
 import { ToastProvider, useToast } from './context/ToastContext';
 import { ConfirmProvider, useConfirm } from './context/ConfirmContext';
 
@@ -66,9 +74,7 @@ function AppContent() {
   const { requestConfirm } = useConfirm();
 
   const isUserVerified = user?.emailVerified || user?.providerData?.some(p => p.providerId === 'google.com');
-  const isCurrentAdmin = Boolean(
-    user && (trip?.creatorUid === user.uid || members.find(m => m.uid === user.uid)?.role === 'admin')
-  );
+  const isCurrentAdmin = isUserTripAdmin(trip, members, user?.uid);
 
   const clearPendingJoinCode = () => {
     try {
@@ -198,31 +204,37 @@ function AppContent() {
     }
   }, [authLoading, user, tripsLoaded, currentTripId, dataLoaded]);
 
-  // Keep live settlement completion & ended status for current trip
+  // Keep live settlement completion, ended status, and admin status for current trip
   useEffect(() => {
     if (!currentTripId) return;
     const isAllSettled = areAllSettlementsDone(members, expenses, settlements);
-    const ended = hasTripEnded(stops, trip);
+    const ended = hasTripEnded(stops, trip, Date.now(), members);
     setTripStatusMap(prev => {
       const existing = prev[currentTripId];
-      if (existing && existing.isAllSettled === isAllSettled && existing.hasEnded === ended) {
+      if (
+        existing &&
+        existing.isAllSettled === isAllSettled &&
+        existing.hasEnded === ended &&
+        existing.isAdmin === isCurrentAdmin
+      ) {
         return prev;
       }
-      return { ...prev, [currentTripId]: { isAllSettled, hasEnded: ended } };
+      return {
+        ...prev,
+        [currentTripId]: { isAllSettled, hasEnded: ended, isAdmin: isCurrentAdmin }
+      };
     });
-  }, [currentTripId, trip, stops, members, expenses, settlements]);
+  }, [currentTripId, trip, stops, members, expenses, settlements, isCurrentAdmin]);
 
-  // Compute settlement & ended status for other trips in My Trips (creator or left trips)
+  // Compute settlement, ended, and admin status for other trips in My Trips
   useEffect(() => {
     if (!user || userTrips.length === 0) return;
     let active = true;
-    const otherRelevantTrips = userTrips.filter(
-      t => t.id !== currentTripId && (t.creatorUid === user.uid || (Array.isArray(t.leftUids) && t.leftUids.includes(user.uid)))
-    );
-    if (otherRelevantTrips.length === 0) return;
+    const otherTrips = userTrips.filter(t => t.id !== currentTripId);
+    if (otherTrips.length === 0) return;
 
     Promise.all(
-      otherRelevantTrips.map(async (t) => {
+      otherTrips.map(async (t) => {
         try {
           const [m, e, s, st] = await Promise.all([
             dbService.getMembers(t.id),
@@ -232,10 +244,11 @@ function AppContent() {
           ]);
           return [t.id, {
             isAllSettled: areAllSettlementsDone(m, e, s),
-            hasEnded: hasTripEnded(st, t)
+            hasEnded: hasTripEnded(st, t, Date.now(), m),
+            isAdmin: isUserTripAdmin(t, m, user.uid)
           }];
         } catch {
-          return [t.id, { isAllSettled: false, hasEnded: false }];
+          return [t.id, { isAllSettled: false, hasEnded: false, isAdmin: t.creatorUid === user.uid }];
         }
       })
     ).then((entries) => {
@@ -376,6 +389,8 @@ function AppContent() {
           for (const e of defaultDemoExpenses) {
             const remappedExpense = {
               ...e,
+              createdByUid: user.uid,
+              createdByName: user.displayName || user.email?.split('@')[0] || 'Organizer',
               paidById: memberIdMap[e.paidById] || organizerId,
               participantIds: (e.participantIds || []).map(pid => memberIdMap[pid] || organizerId)
             };
@@ -403,12 +418,12 @@ function AppContent() {
     );
   };
 
-  const syncMembersWithTripBounds = async (tripId, updatedStops, targetTrip = trip) => {
+  const syncMembersWithTripBounds = async (tripId, updatedStops, targetTrip = trip, previousBounds = null) => {
     const bounds = getTripTimeBounds(updatedStops, targetTrip);
     const currentMembers = tripId === currentTripIdRef.current ? members : await dbService.getMembers(tripId);
     await Promise.all(
       (currentMembers || []).map(async (m) => {
-        const { joinedAt, leftAt, changed } = clampMemberDatesToBounds(m, bounds);
+        const { joinedAt, leftAt, changed } = clampMemberDatesToBounds(m, bounds, previousBounds);
         if (changed) {
           await dbService.updateMember(tripId, m.id, { joinedAt, leftAt });
         }
@@ -416,19 +431,16 @@ function AppContent() {
     );
   };
 
-  // Stop Actions (Admin only)
+  // Stop Actions (Members & Admins)
   const handleSaveStop = async (stopId, stopData) => {
-    if (!isCurrentAdmin) {
-      showToast('Only trip admins can change the route.', 'error');
-      return null;
-    }
     try {
+      const previousBounds = getTripTimeBounds(stops, trip);
       const savedId = await dbService.saveStop(currentTripId, stopId, stopData);
       const updatedStops = stopId
         ? stops.map(s => (s.id === stopId ? { ...s, ...stopData } : s))
         : [...stops, { ...stopData, id: savedId }];
       updatedStops.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
-      await syncMembersWithTripBounds(currentTripId, updatedStops);
+      await syncMembersWithTripBounds(currentTripId, updatedStops, trip, previousBounds);
       showToast(stopId ? 'Stop updated.' : 'Stop added to route.', 'success');
       return savedId;
     } catch (err) {
@@ -439,18 +451,15 @@ function AppContent() {
   };
 
   const handleDeleteStop = (stopId) => {
-    if (!isCurrentAdmin) {
-      showToast('Only trip admins can change the route.', 'error');
-      return;
-    }
     const target = stops.find(s => s.id === stopId);
     requestConfirm(
       `Remove "${target?.name || 'this stop'}" from the route?`,
       async () => {
         try {
+          const previousBounds = getTripTimeBounds(stops, trip);
           await dbService.deleteStop(currentTripId, stopId);
           const remainingStops = stops.filter(s => s.id !== stopId);
-          await syncMembersWithTripBounds(currentTripId, remainingStops);
+          await syncMembersWithTripBounds(currentTripId, remainingStops, trip, previousBounds);
           showToast('Stop removed.', 'success');
         } catch (err) {
           console.error('Delete stop error:', err);
@@ -462,15 +471,12 @@ function AppContent() {
   };
 
   const handleReorderStops = async (reorderedStops) => {
-    if (!isCurrentAdmin) {
-      showToast('Only trip admins can change the route.', 'error');
-      return;
-    }
     const previousStops = stops;
+    const previousBounds = getTripTimeBounds(previousStops, trip);
     setStops(reorderedStops);
     try {
       await dbService.reorderStops(currentTripId, reorderedStops);
-      await syncMembersWithTripBounds(currentTripId, reorderedStops);
+      await syncMembersWithTripBounds(currentTripId, reorderedStops, trip, previousBounds);
     } catch (err) {
       console.error('Reorder stops error:', err);
       setStops(previousStops);
@@ -479,9 +485,32 @@ function AppContent() {
   };
 
   // Expense Actions
+  const canManageExpense = (expense) =>
+    isCurrentAdmin || Boolean(user?.uid && expense?.createdByUid === user.uid);
+
   const handleSaveExpense = async (expenseId, expenseData) => {
     try {
-      await dbService.saveExpense(currentTripId, expenseId, expenseData);
+      let payload = expenseData;
+      if (expenseId) {
+        const existing = expenses.find(e => e.id === expenseId);
+        if (existing && !canManageExpense(existing)) {
+          showToast('You can only edit expenses you added.', 'error');
+          return;
+        }
+        payload = {
+          ...expenseData,
+          createdByUid: existing?.createdByUid ?? null,
+          createdByName: existing?.createdByName ?? null
+        };
+      } else {
+        payload = {
+          ...expenseData,
+          createdByUid: user?.uid || null,
+          createdByName: user?.displayName || user?.email?.split('@')[0] || 'Member'
+        };
+      }
+
+      await dbService.saveExpense(currentTripId, expenseId, payload);
       showToast(expenseId ? 'Expense updated.' : 'Expense recorded.', 'success');
     } catch (err) {
       console.error('Save expense error:', err);
@@ -492,6 +521,10 @@ function AppContent() {
 
   const handleDeleteExpense = (expenseId) => {
     const target = expenses.find(e => e.id === expenseId);
+    if (target && !canManageExpense(target)) {
+      showToast('You can only delete expenses you added.', 'error');
+      return;
+    }
     requestConfirm(
       `Delete expense "${target?.title || 'this expense'}"? Balances will be recalculated.`,
       async () => {
@@ -520,6 +553,17 @@ function AppContent() {
   };
 
   const handleUpdateMember = async (memberId, updateData) => {
+    const targetMember = members.find(m => m.id === memberId);
+    if (!isCurrentAdmin) {
+      if (!user || targetMember?.uid !== user.uid) {
+        showToast('You can only edit your own entry and exit times.', 'error');
+        throw new Error('Unauthorized member edit');
+      }
+      if ('role' in updateData) {
+        showToast('Only admins can change member roles.', 'error');
+        throw new Error('Unauthorized role change');
+      }
+    }
     try {
       await dbService.updateMember(currentTripId, memberId, updateData);
     } catch (err) {
@@ -602,9 +646,29 @@ function AppContent() {
       const bounds = getTripTimeBounds(tripStops, targetTrip);
       const clampedJoinMs = clampTimestampToBounds(Date.now(), bounds);
       const clampedJoinIso = clampedJoinMs !== null ? new Date(clampedJoinMs).toISOString() : new Date().toISOString();
-      const existingMember = existingMembers.find(m => m.uid === user.uid);
+      const normalizedUserEmail = (user.email || '').trim().toLowerCase();
+      const existingByUid = existingMembers.find(m => m.uid === user.uid);
+      const existingByEmail = !existingByUid && normalizedUserEmail
+        ? existingMembers.find(
+            m => !m.uid && (m.email || '').trim().toLowerCase() === normalizedUserEmail
+          )
+        : null;
 
-      if (!existingMember) {
+      if (existingByEmail) {
+        await dbService.addMemberUidToTrip(targetTrip.id, user.uid);
+        const entryExit = getMemberEntryExit(existingByEmail);
+        const existingJoinMs = entryExit.joinedAt ? new Date(entryExit.joinedAt).getTime() : clampedJoinMs;
+        const safeJoinMs = clampTimestampToBounds(existingJoinMs, bounds);
+        await dbService.updateMember(targetTrip.id, existingByEmail.id, {
+          uid: user.uid,
+          name: user.displayName || existingByEmail.name,
+          email: user.email || existingByEmail.email,
+          photoURL: user.photoURL || existingByEmail.photoURL || null,
+          joinedAt: safeJoinMs !== null ? new Date(safeJoinMs).toISOString() : clampedJoinIso,
+          leftAt: null
+        });
+        showToast(`Synced your profile and joined ${targetTrip.name}!`, 'success');
+      } else if (!existingByUid) {
         const memberData = {
           name: user.displayName || user.email?.split('@')[0] || 'Traveler',
           email: user.email,
@@ -620,11 +684,11 @@ function AppContent() {
         showToast(`Successfully joined ${targetTrip.name}!`, 'success');
       } else {
         await dbService.addMemberUidToTrip(targetTrip.id, user.uid).catch(() => {});
-        const entryExit = getMemberEntryExit(existingMember);
+        const entryExit = getMemberEntryExit(existingByUid);
         if (entryExit.leftAt) {
           const existingJoinMs = entryExit.joinedAt ? new Date(entryExit.joinedAt).getTime() : clampedJoinMs;
           const safeJoinMs = clampTimestampToBounds(existingJoinMs, bounds);
-          await dbService.updateMember(targetTrip.id, existingMember.id, {
+          await dbService.updateMember(targetTrip.id, existingByUid.id, {
             joinedAt: safeJoinMs !== null ? new Date(safeJoinMs).toISOString() : clampedJoinIso,
             leftAt: null
           });
@@ -636,10 +700,18 @@ function AppContent() {
 
       const existingUids = Array.isArray(targetTrip.memberUids) ? targetTrip.memberUids : [];
       const existingLeft = Array.isArray(targetTrip.leftUids) ? targetTrip.leftUids : [];
+      const nextLeftUids = existingLeft.filter(id => id !== user.uid);
+      const { maxExitMs } = bounds;
+      const scheduledEnded = maxExitMs !== null && Date.now() >= maxExitMs;
+      const shouldReactivate = targetTrip.status === 'ended' && !scheduledEnded;
+      if (shouldReactivate) {
+        await dbService.updateTrip(targetTrip.id, { status: 'active', endedAt: null }).catch(() => {});
+      }
       const updatedTrip = {
         ...targetTrip,
         memberUids: existingUids.includes(user.uid) ? existingUids : [...existingUids, user.uid],
-        leftUids: existingLeft.filter(id => id !== user.uid)
+        leftUids: nextLeftUids,
+        ...(shouldReactivate ? { status: 'active', endedAt: null } : {})
       };
 
       setUserTrips(prev => {
@@ -684,7 +756,11 @@ function AppContent() {
       await dbService.saveTrip(newId, fullTrip);
 
       const originArrival = `${newTripData.startDate}T08:00`;
+      const originDeparture = `${newTripData.startDate}T09:00`;
       const destArrival = `${newTripData.startDate}T11:00`;
+      const destDeparture = newTripData.startDate === newTripData.endDate
+        ? `${newTripData.endDate}T16:00`
+        : `${newTripData.endDate}T15:00`;
       const returnArrival = `${newTripData.endDate}T18:00`;
       const originArrivalMs = new Date(originArrival).getTime();
 
@@ -707,6 +783,7 @@ function AppContent() {
           name: newTripData.origin,
           order: 0,
           arrivalTime: originArrival,
+          departureTime: originDeparture,
           travelModeToNext: 'cab',
           notes: 'Trip starting point.'
         },
@@ -715,6 +792,7 @@ function AppContent() {
           name: newTripData.destination,
           order: 1,
           arrivalTime: destArrival,
+          departureTime: destDeparture,
           travelModeToNext: 'cab',
           notes: 'Main destination.'
         },
@@ -723,6 +801,7 @@ function AppContent() {
           name: `${newTripData.origin} (Return)`,
           order: 2,
           arrivalTime: returnArrival,
+          departureTime: '',
           travelModeToNext: null,
           isReturn: true,
           notes: 'Return back to origin.'
@@ -750,11 +829,113 @@ function AppContent() {
 
   const handleUpdateTrip = async (tripId, updates) => {
     try {
+      const existingTrip = userTrips.find(t => t.id === tripId) || (currentTripIdRef.current === tripId ? trip : null);
+      const nextTrip = { ...(existingTrip || {}), ...updates };
+      const datesChanged = Boolean(
+        existingTrip &&
+        ((updates.startDate && updates.startDate !== existingTrip.startDate) ||
+          (updates.endDate && updates.endDate !== existingTrip.endDate))
+      );
+
+      let currentStopsForTrip = [];
+      let previousBounds = null;
+      if (datesChanged) {
+        currentStopsForTrip =
+          tripId === currentTripIdRef.current ? stops : await dbService.getStops(tripId);
+        previousBounds = getTripTimeBounds(currentStopsForTrip, existingTrip);
+      }
+
       await dbService.updateTrip(tripId, updates);
       setUserTrips(prev => prev.map(t => (t.id === tripId ? { ...t, ...updates } : t)));
       if (currentTripIdRef.current === tripId) {
         setTrip(prev => (prev ? { ...prev, ...updates } : prev));
       }
+
+      if (datesChanged) {
+        let nextStops = [...currentStopsForTrip].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+        if (nextStops.length > 0) {
+          const oldStart = existingTrip.startDate;
+          const newStart = updates.startDate || oldStart;
+          const newEnd = updates.endDate || existingTrip.endDate;
+          const deltaDays =
+            oldStart && newStart
+              ? Math.round(
+                  (new Date(`${newStart}T00:00`).getTime() - new Date(`${oldStart}T00:00`).getTime()) /
+                    (24 * 60 * 60 * 1000)
+                )
+              : 0;
+
+          nextStops = nextStops.map((s, idx) => {
+            let nextArr = deltaDays ? shiftDateTimeByDays(s.arrivalTime, deltaDays) : (s.arrivalTime || '');
+            let nextDep = deltaDays && s.departureTime ? shiftDateTimeByDays(s.departureTime, deltaDays) : (s.departureTime || '');
+
+            if (idx === 0 && newStart) {
+              nextArr = setDatePartPreservingTime(nextArr, newStart, '08:00');
+              if (nextDep) {
+                const origArrMs = s.arrivalTime ? new Date(s.arrivalTime).getTime() : NaN;
+                const origDepMs = new Date(s.departureTime).getTime();
+                const nextArrMs = new Date(nextArr).getTime();
+                if (!Number.isNaN(origArrMs) && !Number.isNaN(origDepMs) && origDepMs >= origArrMs && !Number.isNaN(nextArrMs)) {
+                  nextDep = toLocalDateTimeInput(new Date(nextArrMs + (origDepMs - origArrMs)));
+                } else {
+                  nextDep = setDatePartPreservingTime(nextDep, newStart, '09:00');
+                }
+              }
+            }
+
+            if (idx === nextStops.length - 1 && newEnd) {
+              nextArr = setDatePartPreservingTime(nextArr, newEnd, '18:00');
+              if (nextDep) {
+                const nextArrMs = new Date(nextArr).getTime();
+                const depCandidate = setDatePartPreservingTime(nextDep, newEnd, '18:00');
+                const depMs = new Date(depCandidate).getTime();
+                nextDep = !Number.isNaN(nextArrMs) && !Number.isNaN(depMs) && depMs < nextArrMs ? nextArr : depCandidate;
+              }
+            }
+
+            return { ...s, order: idx, arrivalTime: nextArr, departureTime: nextDep };
+          });
+
+          // Clamp all stops within [firstArrMs, lastEndMs] and maintain non-decreasing sequence
+          const firstArrMs = nextStops[0].arrivalTime ? new Date(nextStops[0].arrivalTime).getTime() : NaN;
+          const lastStop = nextStops[nextStops.length - 1];
+          const lastBoundStr = lastStop.departureTime || lastStop.arrivalTime;
+          const lastEndMs = lastBoundStr ? new Date(lastBoundStr).getTime() : NaN;
+
+          for (let i = 0; i < nextStops.length; i++) {
+            let arrMs = nextStops[i].arrivalTime ? new Date(nextStops[i].arrivalTime).getTime() : NaN;
+            let depMs = nextStops[i].departureTime ? new Date(nextStops[i].departureTime).getTime() : NaN;
+            const stayMs = !Number.isNaN(arrMs) && !Number.isNaN(depMs) && depMs >= arrMs ? depMs - arrMs : null;
+
+            if (!Number.isNaN(arrMs)) {
+              if (!Number.isNaN(firstArrMs) && arrMs < firstArrMs) arrMs = firstArrMs;
+              if (!Number.isNaN(lastEndMs) && arrMs > lastEndMs) arrMs = lastEndMs;
+              if (i > 0) {
+                const prevLeaveStr = nextStops[i - 1].departureTime || nextStops[i - 1].arrivalTime;
+                const prevLeaveMs = prevLeaveStr ? new Date(prevLeaveStr).getTime() : NaN;
+                if (!Number.isNaN(prevLeaveMs) && arrMs < prevLeaveMs) {
+                  arrMs = !Number.isNaN(lastEndMs) ? Math.min(prevLeaveMs, lastEndMs) : prevLeaveMs;
+                }
+              }
+              nextStops[i].arrivalTime = toLocalDateTimeInput(new Date(arrMs));
+
+              if (stayMs !== null) {
+                let nextDepMs = arrMs + stayMs;
+                if (!Number.isNaN(lastEndMs) && nextDepMs > lastEndMs) nextDepMs = lastEndMs;
+                if (nextDepMs < arrMs) nextDepMs = arrMs;
+                nextStops[i].departureTime = toLocalDateTimeInput(new Date(nextDepMs));
+              }
+            }
+          }
+
+          await dbService.reorderStops(tripId, nextStops);
+          if (tripId === currentTripIdRef.current) {
+            setStops(nextStops);
+          }
+        }
+        await syncMembersWithTripBounds(tripId, nextStops, nextTrip, previousBounds);
+      }
+
       showToast('Trip details updated.', 'success');
       return true;
     } catch (err) {
@@ -787,16 +968,14 @@ function AppContent() {
 
   const handleDeleteTrip = async (tripId) => {
     const target = userTrips.find(t => t.id === tripId);
-    if (target && target.creatorUid && target.creatorUid !== user?.uid) {
-      showToast('Only the trip creator can delete this trip.', 'error');
-      return;
-    }
-
+    let isTripAdmin = false;
     let ended = false;
     let allSettled = false;
+
     try {
       if (tripId === currentTripIdRef.current) {
-        ended = hasTripEnded(stops, target || trip);
+        isTripAdmin = isUserTripAdmin(target || trip, members, user?.uid);
+        ended = hasTripEnded(stops, target || trip, Date.now(), members);
         allSettled = areAllSettlementsDone(members, expenses, settlements);
       } else {
         const [m, e, s, st] = await Promise.all([
@@ -805,7 +984,8 @@ function AppContent() {
           dbService.getSettlements(tripId),
           dbService.getStops(tripId)
         ]);
-        ended = hasTripEnded(st, target);
+        isTripAdmin = isUserTripAdmin(target, m, user?.uid);
+        ended = hasTripEnded(st, target, Date.now(), m);
         allSettled = areAllSettlementsDone(m, e, s);
       }
     } catch (err) {
@@ -814,6 +994,10 @@ function AppContent() {
       return;
     }
 
+    if (!isTripAdmin) {
+      showToast('Only trip admins can delete this trip.', 'error');
+      return;
+    }
     if (!ended) {
       showToast('You cannot delete the group until the trip has ended.', 'warning');
       return;
@@ -824,7 +1008,7 @@ function AppContent() {
     }
 
     requestConfirm(
-      `Delete "${target?.name || 'this trip'}"? All stops, expenses, and member data will be permanently deleted.`,
+      `Delete "${target?.name || 'this trip'}"? All stops, expenses, and member data will be permanently deleted for everyone.`,
       async () => {
         try {
           await dbService.deleteTrip(tripId);
@@ -836,7 +1020,7 @@ function AppContent() {
             }
             return updated;
           });
-          showToast('Trip deleted.', 'success');
+          showToast('Trip deleted for all members.', 'success');
         } catch (err) {
           console.error('Delete trip error:', err);
           showToast('Failed to delete trip.', 'error');
@@ -849,7 +1033,7 @@ function AppContent() {
   const handleLeaveTrip = (tripId) => {
     const target = userTrips.find(t => t.id === tripId);
     requestConfirm(
-      `Leave "${target?.name || 'this trip'}"? Your exit time will be recorded and the trip will stay in My Trips until all dues are settled.`,
+      `Leave "${target?.name || 'this trip'}"? Your exit time will be recorded and the trip will stay in My Trips until a trip admin deletes it after the trip ends.`,
       async () => {
         try {
           const [tripMembers, tripStops] = await Promise.all([
@@ -874,52 +1058,44 @@ function AppContent() {
 
           await dbService.markUserLeftTrip(tripId, user.uid);
 
-          const addLeftUid = (t) => {
-            const existingLeft = Array.isArray(t.leftUids) ? t.leftUids : [];
-            return existingLeft.includes(user.uid) ? t : { ...t, leftUids: [...existingLeft, user.uid] };
+          const baseTrip = target || (currentTripIdRef.current === tripId ? trip : null) || {};
+          const existingLeft = Array.isArray(baseTrip.leftUids) ? baseTrip.leftUids : [];
+          const nextLeftUids = existingLeft.includes(user.uid) ? existingLeft : [...existingLeft, user.uid];
+          const tripAfterLeave = { ...baseTrip, leftUids: nextLeftUids };
+          const allMembersLeftNow = areAllMembersLeft(tripAfterLeave, tripMembers);
+
+          let endedUpdates = {};
+          if (allMembersLeftNow) {
+            const endedAt = new Date().toISOString();
+            endedUpdates = { status: 'ended', endedAt };
+            await dbService.updateTrip(tripId, endedUpdates);
+          }
+
+          const applyLeaveState = (t) => {
+            const currentLeft = Array.isArray(t.leftUids) ? t.leftUids : [];
+            return {
+              ...t,
+              leftUids: currentLeft.includes(user.uid) ? currentLeft : [...currentLeft, user.uid],
+              ...endedUpdates
+            };
           };
 
-          setUserTrips(prev => prev.map(t => (t.id === tripId ? addLeftUid(t) : t)));
+          setUserTrips(prev => prev.map(t => (t.id === tripId ? applyLeaveState(t) : t)));
           if (currentTripIdRef.current === tripId) {
-            setTrip(prev => (prev ? addLeftUid(prev) : prev));
+            setTrip(prev => (prev ? applyLeaveState(prev) : prev));
           }
-          showToast(`You left ${target?.name || 'the trip'}.`, 'info');
+
+          if (allMembersLeftNow) {
+            showToast(`All members left ${target?.name || 'the trip'}. The trip has ended.`, 'info');
+          } else {
+            showToast(`You left ${target?.name || 'the trip'}.`, 'info');
+          }
         } catch (err) {
           console.error('Leave trip error:', err);
           showToast('Failed to leave trip.', 'error');
         }
       },
       { title: 'Leave Trip', confirmText: 'Leave Trip', variant: 'primary' }
-    );
-  };
-
-  const handleRemoveFromMyTrips = (tripId) => {
-    const target = userTrips.find(t => t.id === tripId);
-    if (!tripStatusMap[tripId]?.isAllSettled) {
-      showToast('All settlements must be completed before removing this trip from My Trips.', 'warning');
-      return;
-    }
-
-    requestConfirm(
-      `Remove "${target?.name || 'this trip'}" from your My Trips list?`,
-      async () => {
-        try {
-          await dbService.removeTripFromUserList(tripId, user.uid);
-          setUserTrips(prev => {
-            const updated = prev.filter(t => t.id !== tripId);
-            tripsRef.current.delete(tripId);
-            if (currentTripIdRef.current === tripId) {
-              setCurrentTripId(updated.length > 0 ? updated[0].id : null);
-            }
-            return updated;
-          });
-          showToast(`Removed ${target?.name || 'trip'} from My Trips.`, 'success');
-        } catch (err) {
-          console.error('Remove from My Trips error:', err);
-          showToast('Failed to remove trip from My Trips.', 'error');
-        }
-      },
-      { title: 'Remove from My Trips', confirmText: 'Remove' }
     );
   };
 
@@ -1004,7 +1180,6 @@ function AppContent() {
         onHandleLoadTrip={handleLoadTrip}
         onHandleDeleteTrip={handleDeleteTrip}
         onHandleLeaveTrip={handleLeaveTrip}
-        onHandleRemoveFromMyTrips={handleRemoveFromMyTrips}
       />
 
       {/* Main Content Area */}
@@ -1111,6 +1286,7 @@ function AppContent() {
             stops={stops}
             members={members}
             expenses={expenses}
+            currentUser={user}
             onSaveExpense={handleSaveExpense}
             onDeleteExpense={handleDeleteExpense}
           />

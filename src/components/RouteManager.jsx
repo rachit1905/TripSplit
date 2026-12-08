@@ -1,11 +1,14 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { MapPin, Plus, Train, Bus, Plane, Car, Bike, Footprints, Calendar, Edit3, Trash2, Share2, Copy, Check, X } from 'lucide-react';
+import { MapPin, Plus, Train, Bus, Plane, Car, Bike, Footprints, Navigation, Calendar, Clock, Edit3, Trash2, Share2, Copy, Check, X } from 'lucide-react';
 import {
   getDefaultArrivalForPosition,
+  getDefaultDepartureForArrival,
   recalculateReorderedStops,
-  toLocalDateTimeInput
+  toLocalDateTimeInput,
+  formatDuration
 } from '../utils/date';
 import { useToast } from '../context/ToastContext';
+import { copyToClipboard } from '../utils/clipboard';
 
 const TRAVEL_MODES = [
   { id: 'train', label: 'Train', icon: Train, color: 'text-amber-600 bg-amber-50 border-amber-200' },
@@ -14,9 +17,10 @@ const TRAVEL_MODES = [
   { id: 'cab', label: 'Cab / Car', icon: Car, color: 'text-emerald-600 bg-emerald-50 border-emerald-200' },
   { id: 'bike', label: 'Bike', icon: Bike, color: 'text-purple-600 bg-purple-50 border-purple-200' },
   { id: 'walking', label: 'Walking', icon: Footprints, color: 'text-rose-600 bg-rose-50 border-rose-200' },
+  { id: 'other', label: 'Other', icon: Navigation, color: 'text-gray-600 bg-gray-50 border-gray-200' },
 ];
 
-export default function RouteManager({ trip, stops, members = [], currentUser, onSaveStop, onDeleteStop, onReorderStops }) {
+export default function RouteManager({ trip, stops, onSaveStop, onDeleteStop, onReorderStops }) {
   const { showToast } = useToast();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingStop, setEditingStop] = useState(null);
@@ -25,18 +29,15 @@ export default function RouteManager({ trip, stops, members = [], currentUser, o
   const submittingRef = useRef(false);
   const reorderingRef = useRef(false);
   const hasEditedArrivalRef = useRef(false);
+  const hasEditedDepartureRef = useRef(false);
 
   // Form state
   const [name, setName] = useState('');
   const [arrivalTime, setArrivalTime] = useState('');
+  const [departureTime, setDepartureTime] = useState('');
   const [travelModeToNext, setTravelModeToNext] = useState('cab');
   const [notes, setNotes] = useState('');
   const [insertIndex, setInsertIndex] = useState(0);
-
-  const currentUserMember = currentUser ? members.find(m => m.uid === currentUser.uid) : null;
-  const isCurrentAdmin = Boolean(
-    currentUser && (currentUserMember?.role === 'admin' || trip?.creatorUid === currentUser.uid)
-  );
 
   useEffect(() => {
     if (!isModalOpen) return;
@@ -49,45 +50,46 @@ export default function RouteManager({ trip, stops, members = [], currentUser, o
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isModalOpen]);
 
-  const copyJoinCode = () => {
+  const copyJoinCode = async () => {
     if (!trip?.joinCode) return;
-    navigator.clipboard.writeText(trip.joinCode);
-    setCopiedJoinCode(true);
-    setTimeout(() => setCopiedJoinCode(false), 2000);
+    const ok = await copyToClipboard(trip.joinCode);
+    if (ok) {
+      setCopiedJoinCode(true);
+      setTimeout(() => setCopiedJoinCode(false), 2000);
+    } else {
+      showToast('Failed to copy join code.', 'error');
+    }
   };
 
   const openAddModal = () => {
-    if (!isCurrentAdmin) {
-      showToast('Only trip admins can change the route.', 'error');
-      return;
-    }
     const lastStop = stops[stops.length - 1];
     const hasReturnStop = Boolean(
       lastStop && (lastStop.isReturn || lastStop.name?.toLowerCase().includes('(return)'))
     );
     const defaultPos = hasReturnStop && stops.length >= 2 ? stops.length - 1 : stops.length;
+    const defaultArr = getDefaultArrivalForPosition(stops, defaultPos, trip);
 
     setEditingStop(null);
     setName('');
     setInsertIndex(defaultPos);
-    setArrivalTime(getDefaultArrivalForPosition(stops, defaultPos, trip));
+    setArrivalTime(defaultArr);
+    setDepartureTime(defaultPos < stops.length ? getDefaultDepartureForArrival(defaultArr) : '');
     setTravelModeToNext('cab');
     setNotes('');
     hasEditedArrivalRef.current = false;
+    hasEditedDepartureRef.current = false;
     setIsModalOpen(true);
   };
 
   const openEditModal = (stop) => {
-    if (!isCurrentAdmin) {
-      showToast('Only trip admins can change the route.', 'error');
-      return;
-    }
     setEditingStop(stop);
     setName(stop.name || '');
     setArrivalTime(stop.arrivalTime || '');
-    setTravelModeToNext(stop.travelModeToNext || '');
+    setDepartureTime(stop.departureTime || '');
+    setTravelModeToNext(stop.travelModeToNext || 'other');
     setNotes(stop.notes || '');
     hasEditedArrivalRef.current = true;
+    hasEditedDepartureRef.current = Boolean(stop.departureTime);
     setIsModalOpen(true);
   };
 
@@ -99,24 +101,51 @@ export default function RouteManager({ trip, stops, members = [], currentUser, o
   const handleInsertPositionChange = (nextIdx) => {
     setInsertIndex(nextIdx);
     if (!editingStop && !hasEditedArrivalRef.current) {
-      setArrivalTime(getDefaultArrivalForPosition(stops, nextIdx, trip));
+      const defaultArr = getDefaultArrivalForPosition(stops, nextIdx, trip);
+      setArrivalTime(defaultArr);
+      if (!hasEditedDepartureRef.current) {
+        setDepartureTime(nextIdx < stops.length ? getDefaultDepartureForArrival(defaultArr) : '');
+      }
+    }
+  };
+
+  const handleArrivalTimeChange = (nextArr) => {
+    const prevArrMs = arrivalTime ? new Date(arrivalTime).getTime() : NaN;
+    const prevDepMs = departureTime ? new Date(departureTime).getTime() : NaN;
+    const nextArrMs = nextArr ? new Date(nextArr).getTime() : NaN;
+
+    hasEditedArrivalRef.current = true;
+    setArrivalTime(nextArr);
+
+    if (!Number.isNaN(nextArrMs) && departureTime) {
+      if (!hasEditedDepartureRef.current && !Number.isNaN(prevArrMs) && !Number.isNaN(prevDepMs) && prevDepMs >= prevArrMs) {
+        setDepartureTime(toLocalDateTimeInput(new Date(nextArrMs + (prevDepMs - prevArrMs))));
+      } else if (!Number.isNaN(prevDepMs) && prevDepMs < nextArrMs) {
+        setDepartureTime(getDefaultDepartureForArrival(nextArr));
+      }
     }
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!isCurrentAdmin) {
-      showToast('Only trip admins can change the route.', 'error');
-      return;
-    }
     if (submittingRef.current) return;
     if (!name.trim()) return;
+
+    if (arrivalTime && departureTime) {
+      const arrMs = new Date(arrivalTime).getTime();
+      const depMs = new Date(departureTime).getTime();
+      if (!Number.isNaN(arrMs) && !Number.isNaN(depMs) && depMs < arrMs) {
+        showToast('Departure time cannot be earlier than arrival time.', 'warning');
+        return;
+      }
+    }
 
     const targetOrder = editingStop ? editingStop.order : insertIndex;
     const stopData = {
       name: name.trim(),
       arrivalTime,
-      travelModeToNext: travelModeToNext || null,
+      departureTime: departureTime || '',
+      travelModeToNext: travelModeToNext || 'other',
       notes: notes.trim(),
       order: targetOrder
     };
@@ -133,14 +162,22 @@ export default function RouteManager({ trip, stops, members = [], currentUser, o
           ...stops.slice(targetOrder)
         ].map((s, idx) => ({ ...s, order: idx }));
 
-        // Ensure subsequent stops remain chronologically after preceding arrivals
+        // Ensure subsequent stops remain chronologically after preceding departures/arrivals
         for (let i = targetOrder + 1; i < reordered.length; i++) {
-          const prevArrMs = reordered[i - 1].arrivalTime ? new Date(reordered[i - 1].arrivalTime).getTime() : NaN;
+          const prevLeaveStr = reordered[i - 1].departureTime || reordered[i - 1].arrivalTime;
+          const prevLeaveMs = prevLeaveStr ? new Date(prevLeaveStr).getTime() : NaN;
           const currArrMs = reordered[i].arrivalTime ? new Date(reordered[i].arrivalTime).getTime() : NaN;
-          if (!Number.isNaN(prevArrMs) && (Number.isNaN(currArrMs) || currArrMs <= prevArrMs)) {
+          if (!Number.isNaN(prevLeaveMs) && (Number.isNaN(currArrMs) || currArrMs <= prevLeaveMs)) {
+            const nextArrMs = prevLeaveMs + 60 * 60 * 1000;
+            const origDepMs = reordered[i].departureTime ? new Date(reordered[i].departureTime).getTime() : NaN;
+            let nextDepStr = reordered[i].departureTime || '';
+            if (!Number.isNaN(currArrMs) && !Number.isNaN(origDepMs) && origDepMs >= currArrMs) {
+              nextDepStr = toLocalDateTimeInput(new Date(nextArrMs + (origDepMs - currArrMs)));
+            }
             reordered[i] = {
               ...reordered[i],
-              arrivalTime: toLocalDateTimeInput(new Date(prevArrMs + 60 * 60 * 1000))
+              arrivalTime: toLocalDateTimeInput(new Date(nextArrMs)),
+              departureTime: nextDepStr
             };
           }
         }
@@ -155,10 +192,6 @@ export default function RouteManager({ trip, stops, members = [], currentUser, o
   };
 
   const moveStop = async (index, direction) => {
-    if (!isCurrentAdmin) {
-      showToast('Only trip admins can change the route.', 'error');
-      return;
-    }
     if (reorderingRef.current) return;
     const newStops = [...stops];
     const targetIdx = direction === 'up' ? index - 1 : index + 1;
@@ -179,7 +212,7 @@ export default function RouteManager({ trip, stops, members = [], currentUser, o
   };
 
   const getTravelModeObj = (modeId) => {
-    return TRAVEL_MODES.find(m => m.id === modeId) || TRAVEL_MODES[3];
+    return TRAVEL_MODES.find(m => m.id === modeId) || TRAVEL_MODES.find(m => m.id === 'other') || TRAVEL_MODES[3];
   };
 
   return (
@@ -221,16 +254,14 @@ export default function RouteManager({ trip, stops, members = [], currentUser, o
             </div>
           )}
 
-          {isCurrentAdmin && (
-            <button
-              type="button"
-              onClick={openAddModal}
-              className="flex items-center justify-center space-x-2 bg-white text-blue-700 hover:bg-blue-50 px-4 py-2.5 rounded-xl font-bold shadow-md transition-all text-sm whitespace-nowrap w-full sm:w-auto"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Add Stop</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={openAddModal}
+            className="flex items-center justify-center space-x-2 bg-white text-blue-700 hover:bg-blue-50 px-4 py-2.5 rounded-xl font-bold shadow-md transition-all text-sm whitespace-nowrap w-full sm:w-auto"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Add Stop</span>
+          </button>
         </div>
       </div>
 
@@ -241,19 +272,15 @@ export default function RouteManager({ trip, stops, members = [], currentUser, o
             <MapPin className="w-12 h-12 text-gray-400 mx-auto mb-3 animate-bounce" />
             <h3 className="text-lg font-semibold text-gray-800">No stops planned yet</h3>
             <p className="text-gray-500 text-sm mt-1">
-              {isCurrentAdmin
-                ? 'Add your origin, destination, and intermediate stops to build the trip itinerary.'
-                : 'Waiting for a trip admin to add stops to the itinerary.'}
+              Add your origin, destination, and intermediate stops to build the trip itinerary.
             </p>
-            {isCurrentAdmin && (
-              <button
-                type="button"
-                onClick={openAddModal}
-                className="mt-4 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-medium shadow-sm transition-colors"
-              >
-                Add First Stop
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={openAddModal}
+              className="mt-4 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-medium shadow-sm transition-colors"
+            >
+              Add First Stop
+            </button>
           </div>
         ) : (
           stops.map((stop, index) => {
@@ -264,6 +291,7 @@ export default function RouteManager({ trip, stops, members = [], currentUser, o
               stop.isReturn || (stops.length >= 3 && index === stops.length - 1 && stop.name?.toLowerCase().includes('(return)'))
             );
 
+            const stayDuration = formatDuration(stop.arrivalTime, stop.departureTime);
             return (
               <div key={stop.id} className="relative flex items-start space-x-3 sm:space-x-6 group">
                 {/* Timeline Node Icon */}
@@ -293,61 +321,73 @@ export default function RouteManager({ trip, stops, members = [], currentUser, o
                           </span>
                         )}
                       </h3>
-                      {stop.arrivalTime && (
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-500 mt-1.5">
-                          <span className="flex items-center space-x-1">
-                            <Calendar className="w-3.5 h-3.5 text-gray-400" />
-                            <span>Arr: {new Date(stop.arrivalTime).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
-                          </span>
+                      {(stop.arrivalTime || stop.departureTime || stayDuration) && (
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-gray-500 mt-1.5">
+                          {stop.arrivalTime && (
+                            <span className="flex items-center space-x-1">
+                              <Calendar className="w-3.5 h-3.5 text-gray-400" />
+                              <span>Arr: {new Date(stop.arrivalTime).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+                            </span>
+                          )}
+                          {stop.departureTime && (
+                            <span className="flex items-center space-x-1">
+                              <Calendar className="w-3.5 h-3.5 text-indigo-400" />
+                              <span>Dep: {new Date(stop.departureTime).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+                            </span>
+                          )}
+                          {stayDuration && (
+                            <span className="inline-flex items-center space-x-1 px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-100 font-semibold">
+                              <Clock className="w-3 h-3" />
+                              <span>Stay: {stayDuration}</span>
+                            </span>
+                          )}
                         </div>
                       )}
                     </div>
 
-                    {/* Action Buttons (Admin only) */}
-                    {isCurrentAdmin && (
-                      <div className="flex items-center space-x-1.5 sm:space-x-2 flex-shrink-0 self-end sm:self-start">
-                        <div className="flex sm:flex-col gap-1">
-                          {index > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => moveStop(index, 'up')}
-                              aria-label={`Move ${stop.name} up`}
-                              className="text-xs bg-gray-100 hover:bg-gray-200 text-gray-600 px-2 py-1 sm:py-0.5 rounded"
-                            >
-                              ↑
-                            </button>
-                          )}
-                          {index < stops.length - 1 && (
-                            <button
-                              type="button"
-                              onClick={() => moveStop(index, 'down')}
-                              aria-label={`Move ${stop.name} down`}
-                              className="text-xs bg-gray-100 hover:bg-gray-200 text-gray-600 px-2 py-1 sm:py-0.5 rounded"
-                            >
-                              ↓
-                            </button>
-                          )}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => openEditModal(stop)}
-                          className="p-2 text-gray-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-                          title="Edit Stop"
-                          aria-label={`Edit ${stop.name}`}
-                        >
-                          <Edit3 className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onDeleteStop(stop.id)}
-                          className="p-2 text-gray-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                          title="Delete Stop"
-                          aria-label={`Delete ${stop.name}`}
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
+                    {/* Action Buttons */}
+                    <div className="flex items-center space-x-1.5 sm:space-x-2 flex-shrink-0 self-end sm:self-start">
+                      <div className="flex sm:flex-col gap-1">
+                        {index > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => moveStop(index, 'up')}
+                            aria-label={`Move ${stop.name} up`}
+                            className="text-xs bg-gray-100 hover:bg-gray-200 text-gray-600 px-2 py-1 sm:py-0.5 rounded"
+                          >
+                            ↑
+                          </button>
+                        )}
+                        {index < stops.length - 1 && (
+                          <button
+                            type="button"
+                            onClick={() => moveStop(index, 'down')}
+                            aria-label={`Move ${stop.name} down`}
+                            className="text-xs bg-gray-100 hover:bg-gray-200 text-gray-600 px-2 py-1 sm:py-0.5 rounded"
+                          >
+                            ↓
+                          </button>
+                        )}
                       </div>
-                    )}
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(stop)}
+                        className="p-2 text-gray-500 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
+                        title="Edit Stop"
+                        aria-label={`Edit ${stop.name}`}
+                      >
+                        <Edit3 className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteStop(stop.id)}
+                        className="p-2 text-gray-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                        title="Delete Stop"
+                        aria-label={`Delete ${stop.name}`}
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
 
                   {stop.notes && (
@@ -433,32 +473,49 @@ export default function RouteManager({ trip, stops, members = [], currentUser, o
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Arrival Date & Time</label>
+                  <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Arrival Date &amp; Time</label>
                   <input
                     type="datetime-local"
                     required
                     value={arrivalTime}
-                    onChange={(e) => {
-                      hasEditedArrivalRef.current = true;
-                      setArrivalTime(e.target.value);
-                    }}
+                    onChange={(e) => handleArrivalTimeChange(e.target.value)}
                     className="w-full px-3 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none text-sm"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Travel Mode to Next Stop</label>
-                  <select
-                    value={travelModeToNext}
-                    onChange={(e) => setTravelModeToNext(e.target.value)}
-                    className="w-full px-3 py-2.5 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none text-sm bg-white"
-                  >
-                    <option value="">None (Final Stop)</option>
-                    {TRAVEL_MODES.map((mode) => (
-                      <option key={mode.id} value={mode.id}>{mode.label}</option>
-                    ))}
-                  </select>
+                  <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Departure Date &amp; Time</label>
+                  <input
+                    type="datetime-local"
+                    min={arrivalTime || undefined}
+                    value={departureTime}
+                    onChange={(e) => {
+                      hasEditedDepartureRef.current = true;
+                      setDepartureTime(e.target.value);
+                    }}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none text-sm"
+                  />
                 </div>
+              </div>
+
+              {formatDuration(arrivalTime, departureTime) && (
+                <div className="flex items-center space-x-2 px-3 py-2 bg-blue-50 border border-blue-100 rounded-xl text-xs text-blue-800 font-semibold">
+                  <Clock className="w-3.5 h-3.5 text-blue-600 flex-shrink-0" />
+                  <span>Calculated Stay Duration: {formatDuration(arrivalTime, departureTime)}</span>
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Travel Mode to Next Stop</label>
+                <select
+                  value={travelModeToNext}
+                  onChange={(e) => setTravelModeToNext(e.target.value)}
+                  className="w-full px-3 py-2.5 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none text-sm bg-white"
+                >
+                  {TRAVEL_MODES.map((mode) => (
+                    <option key={mode.id} value={mode.id}>{mode.label}</option>
+                  ))}
+                </select>
               </div>
 
               <div>

@@ -51,6 +51,54 @@ export function formatCurrencyAmount(value, currency = '₹') {
 }
 
 const DEFAULT_TRAVEL_GAP_MS = 60 * 60 * 1000; // 1 hour
+const DEFAULT_STAY_DURATION_MS = 2 * 60 * 60 * 1000; // 2 hours
+
+/**
+ * Formats the stay duration between `arrivalTime` and `departureTime`.
+ * Returns an empty string if missing or if departure is before arrival.
+ */
+export function formatDuration(arrivalTime, departureTime) {
+  if (!arrivalTime || !departureTime) return '';
+  const arrMs = new Date(arrivalTime).getTime();
+  const depMs = new Date(departureTime).getTime();
+  if (Number.isNaN(arrMs) || Number.isNaN(depMs) || depMs < arrMs) return '';
+
+  const totalMins = Math.round((depMs - arrMs) / 60000);
+  if (totalMins === 0) return '0 mins';
+
+  const days = Math.floor(totalMins / (24 * 60));
+  const hours = Math.floor((totalMins % (24 * 60)) / 60);
+  const mins = totalMins % 60;
+
+  const parts = [];
+  if (days > 0) parts.push(`${days} ${days === 1 ? 'day' : 'days'}`);
+  if (hours > 0) parts.push(`${hours} ${hours === 1 ? 'hr' : 'hrs'}`);
+  if (mins > 0) parts.push(`${mins} ${mins === 1 ? 'min' : 'mins'}`);
+  return parts.join(' ');
+}
+
+/**
+ * Shifts a local `YYYY-MM-DDTHH:mm` timestamp string by `deltaDays` calendar days
+ * while preserving the original local time-of-day.
+ */
+export function shiftDateTimeByDays(value, deltaDays) {
+  if (!value || !deltaDays) return value || '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  const shifted = new Date(date.getTime());
+  shifted.setDate(shifted.getDate() + deltaDays);
+  return toLocalDateTimeInput(shifted);
+}
+
+/**
+ * Replaces the calendar date portion (`YYYY-MM-DD`) of a timestamp while keeping its time-of-day.
+ */
+export function setDatePartPreservingTime(value, dateStr, fallbackTime = '18:00') {
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return value || '';
+  const formatted = value ? toLocalDateTimeInput(value) : '';
+  const timePart = formatted && formatted.includes('T') ? formatted.split('T')[1] : fallbackTime;
+  return `${dateStr}T${timePart}`;
+}
 
 /**
  * Computes default arrival time string (`YYYY-MM-DDTHH:mm`) for a new stop inserted at `insertIndex`.
@@ -58,32 +106,45 @@ const DEFAULT_TRAVEL_GAP_MS = 60 * 60 * 1000; // 1 hour
 export function getDefaultArrivalForPosition(stops, insertIndex, trip) {
   if (Array.isArray(stops) && insertIndex > 0) {
     const prevStop = stops[insertIndex - 1];
-    const prevArrMs = prevStop?.arrivalTime ? new Date(prevStop.arrivalTime).getTime() : NaN;
-    if (!Number.isNaN(prevArrMs)) {
-      return toLocalDateTimeInput(new Date(prevArrMs + DEFAULT_TRAVEL_GAP_MS));
+    const prevLeaveStr = prevStop?.departureTime || prevStop?.arrivalTime;
+    const prevLeaveMs = prevLeaveStr ? new Date(prevLeaveStr).getTime() : NaN;
+    if (!Number.isNaN(prevLeaveMs)) {
+      return toLocalDateTimeInput(new Date(prevLeaveMs + DEFAULT_TRAVEL_GAP_MS));
     }
   }
   if (Array.isArray(stops) && insertIndex === 0 && stops[0]?.arrivalTime) {
     const firstMs = new Date(stops[0].arrivalTime).getTime();
     if (!Number.isNaN(firstMs)) {
-      return toLocalDateTimeInput(new Date(firstMs - DEFAULT_TRAVEL_GAP_MS));
+      return toLocalDateTimeInput(new Date(firstMs - DEFAULT_TRAVEL_GAP_MS - DEFAULT_STAY_DURATION_MS));
     }
   }
   return getDefaultDateTimeForTrip(trip, '09:00');
 }
 
 /**
- * Recalculates sequential `arrivalTime` and `order` values when stops are reordered.
+ * Computes default departure time (`YYYY-MM-DDTHH:mm`) from a stop's arrival time.
+ */
+export function getDefaultDepartureForArrival(arrivalTime, stayMs = DEFAULT_STAY_DURATION_MS) {
+  if (!arrivalTime) return '';
+  const arrMs = new Date(arrivalTime).getTime();
+  if (Number.isNaN(arrMs)) return '';
+  return toLocalDateTimeInput(new Date(arrMs + stayMs));
+}
+
+/**
+ * Recalculates sequential `arrivalTime`, `departureTime`, and `order` values when stops are reordered,
+ * preserving each stop's stay duration and the original travel gaps between slots.
  */
 export function recalculateReorderedStops(oldStops, reorderedStops, trip) {
   if (!Array.isArray(reorderedStops) || reorderedStops.length === 0) return [];
 
-  const slotGaps = reorderedStops.map((_, idx) => {
+  const slotTravelGaps = reorderedStops.map((_, idx) => {
     if (idx === 0) return 0;
-    const prevArr = oldStops[idx - 1]?.arrivalTime ? new Date(oldStops[idx - 1].arrivalTime).getTime() : NaN;
-    const currArr = oldStops[idx]?.arrivalTime ? new Date(oldStops[idx].arrivalTime).getTime() : NaN;
-    if (!Number.isNaN(prevArr) && !Number.isNaN(currArr) && currArr > prevArr) {
-      return currArr - prevArr;
+    const prevLeaveStr = oldStops[idx - 1]?.departureTime || oldStops[idx - 1]?.arrivalTime;
+    const prevLeaveMs = prevLeaveStr ? new Date(prevLeaveStr).getTime() : NaN;
+    const currArrMs = oldStops[idx]?.arrivalTime ? new Date(oldStops[idx].arrivalTime).getTime() : NaN;
+    if (!Number.isNaN(prevLeaveMs) && !Number.isNaN(currArrMs) && currArrMs >= prevLeaveMs) {
+      return Math.max(currArrMs - prevLeaveMs, 15 * 60 * 1000);
     }
     return DEFAULT_TRAVEL_GAP_MS;
   });
@@ -95,18 +156,39 @@ export function recalculateReorderedStops(oldStops, reorderedStops, trip) {
   const updated = [];
   for (let i = 0; i < reorderedStops.length; i++) {
     const stop = reorderedStops[i];
-    let arrivalTimeStr;
-    if (i === 0) {
-      arrivalTimeStr = firstValidOldArrival;
-    } else {
-      const prevArrMs = updated[i - 1]?.arrivalTime ? new Date(updated[i - 1].arrivalTime).getTime() : NaN;
-      const baseMs = !Number.isNaN(prevArrMs) ? prevArrMs : Date.now();
-      arrivalTimeStr = toLocalDateTimeInput(new Date(baseMs + slotGaps[i]));
+
+    // Compute stop's own stay duration to preserve on move
+    let stayMs = null;
+    const origArrMs = stop?.arrivalTime ? new Date(stop.arrivalTime).getTime() : NaN;
+    const origDepMs = stop?.departureTime ? new Date(stop.departureTime).getTime() : NaN;
+    if (!Number.isNaN(origArrMs) && !Number.isNaN(origDepMs) && origDepMs >= origArrMs) {
+      stayMs = origDepMs - origArrMs;
     }
+
+    let nextArrMs;
+    if (i === 0) {
+      const parsedFirst = new Date(firstValidOldArrival).getTime();
+      nextArrMs = Number.isNaN(parsedFirst) ? Date.now() : parsedFirst;
+    } else {
+      const prevLeaveStr = updated[i - 1]?.departureTime || updated[i - 1]?.arrivalTime;
+      const prevLeaveMs = prevLeaveStr ? new Date(prevLeaveStr).getTime() : NaN;
+      const baseMs = !Number.isNaN(prevLeaveMs) ? prevLeaveMs : Date.now();
+      nextArrMs = baseMs + slotTravelGaps[i];
+    }
+
+    const arrivalTimeStr = toLocalDateTimeInput(new Date(nextArrMs));
+    let departureTimeStr = stop?.departureTime || '';
+    if (stayMs !== null) {
+      departureTimeStr = toLocalDateTimeInput(new Date(nextArrMs + stayMs));
+    } else if (i === reorderedStops.length - 1) {
+      departureTimeStr = '';
+    }
+
     updated.push({
       ...stop,
       order: i,
-      arrivalTime: arrivalTimeStr
+      arrivalTime: arrivalTimeStr,
+      departureTime: departureTimeStr
     });
   }
   return updated;

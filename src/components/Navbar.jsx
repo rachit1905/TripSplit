@@ -19,6 +19,7 @@ import {
   Link2
 } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
+import { copyToClipboard } from '../utils/clipboard';
 
 export default function Navbar({
   trip,
@@ -34,8 +35,7 @@ export default function Navbar({
   tripStatusMap = {},
   onHandleLoadTrip,
   onHandleDeleteTrip,
-  onHandleLeaveTrip,
-  onHandleRemoveFromMyTrips
+  onHandleLeaveTrip
 }) {
   const { showToast } = useToast();
   const [copied, setCopied] = useState(false);
@@ -61,25 +61,35 @@ export default function Navbar({
       }
     };
 
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
+    document.addEventListener('pointerdown', handleClickOutside);
+    return () => document.removeEventListener('pointerdown', handleClickOutside);
   }, []);
 
-  const copyJoinCode = () => {
+  const copyJoinCode = async () => {
     if (!trip?.joinCode) return;
-    navigator.clipboard.writeText(trip.joinCode);
-    setCopied(true);
-    showToast(`Join code ${trip.joinCode} copied!`, 'success', 2000);
-    setTimeout(() => setCopied(false), 2000);
+    const ok = await copyToClipboard(trip.joinCode);
+    setIsMobileActionMenuOpen(false);
+    if (ok) {
+      setCopied(true);
+      showToast(`Join code ${trip.joinCode} copied!`, 'success', 2000);
+      setTimeout(() => setCopied(false), 2000);
+    } else {
+      showToast('Failed to copy join code. Please copy it manually.', 'error');
+    }
   };
 
-  const copyInviteLink = () => {
+  const copyInviteLink = async () => {
     if (!trip?.joinCode) return;
     const url = `${window.location.origin}${window.location.pathname}?join=${encodeURIComponent(trip.joinCode)}`;
-    navigator.clipboard.writeText(url);
-    setCopiedLink(true);
-    showToast('Invite link copied!', 'success', 2000);
-    setTimeout(() => setCopiedLink(false), 2000);
+    const ok = await copyToClipboard(url);
+    setIsMobileActionMenuOpen(false);
+    if (ok) {
+      setCopiedLink(true);
+      showToast('Invite link copied!', 'success', 2000);
+      setTimeout(() => setCopiedLink(false), 2000);
+    } else {
+      showToast('Failed to copy invite link. Please copy it manually.', 'error');
+    }
   };
 
   const isUserVerified = user?.emailVerified || user?.providerData?.some(p => p.providerId === 'google.com');
@@ -101,10 +111,14 @@ export default function Navbar({
             </button>
 
             {user && (
-              <div ref={tripMenuRef} className="relative min-w-0 flex-1 max-w-xs sm:max-w-sm">
+              <div ref={tripMenuRef} className="relative min-w-0 flex-1 max-w-none lg:max-w-lg">
                 <button
                   type="button"
-                  onClick={() => setIsTripMenuOpen(!isTripMenuOpen)}
+                  onClick={() => {
+                    setIsTripMenuOpen(prev => !prev);
+                    setIsMobileActionMenuOpen(false);
+                    setIsAccountMenuOpen(false);
+                  }}
                   aria-expanded={isTripMenuOpen}
                   aria-label="Select trip"
                   className="flex items-center space-x-1.5 sm:space-x-2 px-2 sm:px-3 py-1.5 hover:bg-gray-50 rounded-xl transition-colors border border-transparent hover:border-gray-200 min-w-0 w-full"
@@ -117,16 +131,11 @@ export default function Navbar({
                       <ChevronDown className={`w-4 h-4 text-gray-500 transition-transform flex-shrink-0 ${isTripMenuOpen ? 'rotate-180' : ''}`} />
                     </div>
                     {trip && (
-                      <span className="text-[10px] text-gray-500 truncate">
+                      <span className="text-[10px] sm:text-[11px] text-gray-500 truncate">
                         {trip.origin} → {trip.destination}
                       </span>
                     )}
                   </div>
-                  {trip?.joinCode && (
-                    <div className="hidden md:block ml-2 px-2 py-1 bg-gray-100 rounded-lg text-xs font-mono text-gray-700 border border-gray-200 flex-shrink-0">
-                      {trip.joinCode}
-                    </div>
-                  )}
                 </button>
 
                 {isTripMenuOpen && (
@@ -150,10 +159,15 @@ export default function Navbar({
                         </div>
                       ) : (
                         userTrips.map(t => {
-                          const isCreator = !t.creatorUid || t.creatorUid === user.uid;
+                          const status = tripStatusMap[t.id] || { isAllSettled: false, hasEnded: false, isAdmin: false };
+                          const isAdmin = Boolean(
+                            !t.creatorUid ||
+                            t.creatorUid === user.uid ||
+                            status.isAdmin ||
+                            (trip?.id === t.id && members.some(m => m.uid === user.uid && m.role === 'admin'))
+                          );
                           const hasLeft = Array.isArray(t.leftUids) && t.leftUids.includes(user.uid);
-                          const status = tripStatusMap[t.id] || { isAllSettled: false, hasEnded: false };
-                          const canCreatorDelete = isCreator && status.hasEnded && status.isAllSettled;
+                          const canAdminDelete = isAdmin && status.hasEnded && status.isAllSettled;
                           return (
                             <div
                               key={t.id}
@@ -170,7 +184,7 @@ export default function Navbar({
                                   <span className={`font-bold text-xs truncate ${trip?.id === t.id ? 'text-blue-700' : 'text-gray-700'}`}>
                                     {t.name}
                                   </span>
-                                  {hasLeft && (
+                                  {hasLeft && !status.hasEnded && (
                                     <span className="text-[9px] font-semibold bg-gray-100 text-gray-600 px-1.5 py-0.5 rounded flex-shrink-0">
                                       Left
                                     </span>
@@ -182,7 +196,7 @@ export default function Navbar({
                               </button>
 
                               <div className="flex items-center space-x-0.5 flex-shrink-0">
-                                {isCreator && onOpenEditTrip && (
+                                {isAdmin && onOpenEditTrip && (
                                   <button
                                     type="button"
                                     onClick={(e) => {
@@ -192,7 +206,7 @@ export default function Navbar({
                                     }}
                                     aria-label={`Edit ${t.name}`}
                                     title="Edit Trip Details"
-                                    className="p-1.5 text-gray-400 hover:text-blue-600 sm:opacity-0 sm:group-hover:opacity-100 transition-all rounded-lg"
+                                    className="p-1.5 text-gray-400 hover:text-blue-600 hover:bg-blue-50 transition-colors rounded-lg"
                                   >
                                     <Edit3 className="w-3.5 h-3.5" />
                                   </button>
@@ -202,24 +216,24 @@ export default function Navbar({
                                     type="button"
                                     onClick={(e) => { e.stopPropagation(); onHandleLeaveTrip(t.id); }}
                                     aria-label={`Leave ${t.name}`}
-                                    title={isCreator ? 'Leave Trip Early' : 'Leave Trip'}
-                                    className="p-1.5 text-gray-400 hover:text-amber-600 sm:opacity-0 sm:group-hover:opacity-100 transition-all rounded-lg"
+                                    title={isAdmin ? 'Leave Trip Early' : 'Leave Trip'}
+                                    className="p-1.5 text-gray-400 hover:text-amber-600 hover:bg-amber-50 transition-colors rounded-lg"
                                   >
                                     <LogOut className="w-3.5 h-3.5" />
                                   </button>
                                 )}
-                                {isCreator ? (
-                                  canCreatorDelete ? (
+                                {isAdmin && (
+                                  canAdminDelete ? (
                                     <button
                                       type="button"
                                       onClick={(e) => { e.stopPropagation(); onHandleDeleteTrip(t.id); }}
                                       aria-label={`Delete ${t.name}`}
                                       title="Delete Trip"
-                                      className="p-1.5 text-gray-400 hover:text-red-500 sm:opacity-0 sm:group-hover:opacity-100 transition-all rounded-lg"
+                                      className="p-1.5 text-gray-400 hover:text-red-500 hover:bg-red-50 transition-colors rounded-lg"
                                     >
                                       <Trash2 className="w-3.5 h-3.5" />
                                     </button>
-                                  ) : hasLeft ? (
+                                  ) : (hasLeft || status.hasEnded) ? (
                                     <span
                                       title={!status.hasEnded ? 'Trip has not ended yet' : 'Settle all dues before deleting'}
                                       className="text-[9px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded"
@@ -227,26 +241,7 @@ export default function Navbar({
                                       {!status.hasEnded ? 'Ongoing' : 'Unsettled'}
                                     </span>
                                   ) : null
-                                ) : hasLeft ? (
-                                  status.isAllSettled ? (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => { e.stopPropagation(); onHandleRemoveFromMyTrips(t.id); }}
-                                      aria-label={`Remove ${t.name} from My Trips`}
-                                      title="Remove from My Trips"
-                                      className="p-1.5 text-gray-400 hover:text-red-500 transition-all rounded-lg"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                    </button>
-                                  ) : (
-                                    <span
-                                      title="Settle all pending balances to remove this trip"
-                                      className="text-[9px] font-semibold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded"
-                                    >
-                                      Unsettled
-                                    </span>
-                                  )
-                                ) : null}
+                                )}
                               </div>
                             </div>
                           );
@@ -262,23 +257,23 @@ export default function Navbar({
           {/* Right Side Actions */}
           <div className="flex items-center space-x-1.5 sm:space-x-2.5 flex-shrink-0">
             {/* Desktop: Join Trip & Create Trip buttons */}
-            <div className="hidden sm:flex items-center space-x-2">
+            <div className="hidden sm:flex items-center space-x-1.5 lg:space-x-2">
               <button
                 type="button"
                 onClick={() => onOpenJoinModal('join')}
-                className="flex items-center space-x-1.5 px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-lg text-xs font-semibold transition-colors border border-indigo-200"
+                className="flex items-center space-x-1.5 px-2.5 lg:px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-lg text-xs font-semibold transition-colors border border-indigo-200 whitespace-nowrap"
               >
                 <Users className="w-3.5 h-3.5" />
-                <span>Join Trip</span>
+                <span>Join<span className="hidden lg:inline"> Trip</span></span>
               </button>
 
               <button
                 type="button"
                 onClick={() => onOpenJoinModal('create')}
-                className="flex items-center space-x-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-sm transition-all"
+                className="flex items-center space-x-1.5 px-2.5 lg:px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-sm transition-all whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Create Trip</span>
+                <span>Create<span className="hidden lg:inline"> Trip</span></span>
               </button>
             </div>
 
@@ -286,7 +281,11 @@ export default function Navbar({
             <div ref={mobileActionMenuRef} className="sm:hidden relative">
               <button
                 type="button"
-                onClick={() => setIsMobileActionMenuOpen(!isMobileActionMenuOpen)}
+                onClick={() => {
+                  setIsMobileActionMenuOpen(prev => !prev);
+                  setIsTripMenuOpen(false);
+                  setIsAccountMenuOpen(false);
+                }}
                 aria-label="Trip actions"
                 className="flex items-center space-x-1 px-2.5 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-xs font-semibold transition-colors border border-gray-300"
               >
@@ -294,7 +293,7 @@ export default function Navbar({
                 <ChevronDown className={`w-3.5 h-3.5 text-gray-500 transition-transform ${isMobileActionMenuOpen ? 'rotate-180' : ''}`} />
               </button>
               {isMobileActionMenuOpen && (
-                <div className="absolute right-0 mt-2 w-48 bg-white border border-gray-100 rounded-xl shadow-2xl py-2 z-50">
+                <div className="absolute right-0 mt-2 w-52 max-w-[calc(100vw-1.5rem)] bg-white border border-gray-100 rounded-xl shadow-2xl py-2 z-50">
                   <button
                     type="button"
                     onClick={() => { onOpenJoinModal('join'); setIsMobileActionMenuOpen(false); }}
@@ -316,20 +315,20 @@ export default function Navbar({
                       <div className="my-1 border-t border-gray-100" />
                       <button
                         type="button"
-                        onClick={() => { copyJoinCode(); setIsMobileActionMenuOpen(false); }}
+                        onClick={copyJoinCode}
                         className="w-full flex items-center justify-between px-3 py-2.5 text-left text-gray-700 hover:bg-gray-50 text-xs font-medium"
                       >
-                        <span className="flex items-center space-x-2">
-                          <Copy className="w-4 h-4 text-blue-600" />
-                          <span>Copy Code: <strong>{trip.joinCode}</strong></span>
+                        <span className="flex items-center space-x-2 min-w-0">
+                          {copied ? <Check className="w-4 h-4 text-green-600 flex-shrink-0" /> : <Copy className="w-4 h-4 text-blue-600 flex-shrink-0" />}
+                          <span className="truncate">Copy Code: <strong>{trip.joinCode}</strong></span>
                         </span>
                       </button>
                       <button
                         type="button"
-                        onClick={() => { copyInviteLink(); setIsMobileActionMenuOpen(false); }}
+                        onClick={copyInviteLink}
                         className="w-full flex items-center space-x-2 px-3 py-2.5 text-left text-gray-700 hover:bg-gray-50 text-xs font-medium"
                       >
-                        <Link2 className="w-4 h-4 text-indigo-600" />
+                        {copiedLink ? <Check className="w-4 h-4 text-green-600 flex-shrink-0" /> : <Link2 className="w-4 h-4 text-indigo-600 flex-shrink-0" />}
                         <span>Copy Invite Link</span>
                       </button>
                     </>
@@ -368,7 +367,11 @@ export default function Navbar({
             <div ref={accountMenuRef} className="relative">
               <button
                 type="button"
-                onClick={() => setIsAccountMenuOpen(!isAccountMenuOpen)}
+                onClick={() => {
+                  setIsAccountMenuOpen(prev => !prev);
+                  setIsTripMenuOpen(false);
+                  setIsMobileActionMenuOpen(false);
+                }}
                 aria-label="Account menu"
                 className="flex items-center space-x-1.5 px-2 sm:px-3 py-1.5 bg-gray-50 hover:bg-gray-100 text-gray-700 rounded-lg text-xs font-semibold transition-colors border border-gray-200"
               >

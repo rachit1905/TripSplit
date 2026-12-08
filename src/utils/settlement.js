@@ -1,4 +1,5 @@
 import { toLocalDateKey } from './date.js';
+import { buildMemberDisplayNameMap } from './presence.js';
 
 /**
  * Calculates exact share breakdown with cent/paise rounding preservation.
@@ -40,12 +41,23 @@ export function calculateSplits(totalAmount, participantIds, splitType = 'equal'
  * @param {Array} expenses 
  * @returns {Object} summary object
  */
-export function computeTripSummary(members, expenses) {
+export function computeTripSummary(members, expenses, currentUid = null) {
+  const { duplicateNames, map: memberDisplayMap } = buildMemberDisplayNameMap(members, currentUid);
+  const { map: exportDisplayMap } = buildMemberDisplayNameMap(members, null);
   const memberMap = {};
   members.forEach(m => {
+    const displayName = memberDisplayMap.get(m.id) || m.name;
+    const exportName = exportDisplayMap.get(m.id) || m.name;
+    const isDuplicateName = Boolean(m?.name && duplicateNames.has(m.name.trim().toLowerCase()));
+    const isCurrentUser = Boolean(currentUid && m?.uid === currentUid);
     memberMap[m.id] = {
       id: m.id,
       name: m.name,
+      email: m.email || '',
+      displayName,
+      exportName,
+      isDuplicateName,
+      isCurrentUser,
       avatarColor: m.avatarColor || '#3b82f6',
       totalPaid: 0,
       totalConsumed: 0,
@@ -104,9 +116,9 @@ export function computeTripSummary(members, expenses) {
   Object.values(memberMap).forEach(m => {
     const net = Math.round(m.netBalance * 100);
     if (net < 0) {
-      debtors.push({ id: m.id, name: m.name, amount: -net });
+      debtors.push({ id: m.id, name: m.displayName || m.name, exportName: m.exportName || m.name, amount: -net });
     } else if (net > 0) {
-      creditors.push({ id: m.id, name: m.name, amount: net });
+      creditors.push({ id: m.id, name: m.displayName || m.name, exportName: m.exportName || m.name, amount: net });
     }
   });
 
@@ -128,8 +140,10 @@ export function computeTripSummary(members, expenses) {
       transactions.push({
         fromId: debtor.id,
         fromName: debtor.name,
+        fromExportName: debtor.exportName,
         toId: creditor.id,
         toName: creditor.name,
+        toExportName: creditor.exportName,
         amount: Number((settleAmount / 100).toFixed(2))
       });
     }

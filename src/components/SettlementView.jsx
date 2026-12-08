@@ -4,6 +4,7 @@ import { ResponsiveContainer, PieChart as RePieChart, Pie, Cell, Tooltip, Legend
 import confetti from 'canvas-confetti';
 import { computeTripSummary, calculateSplits, getTransactionKey } from '../utils/settlement';
 import { formatCurrencyAmount } from '../utils/date';
+import { copyToClipboard } from '../utils/clipboard';
 
 const CATEGORY_COLORS = {
   stay: '#f59e0b',
@@ -24,7 +25,7 @@ const CATEGORY_NAMES = {
 };
 
 export default function SettlementView({ trip, members, expenses, settlements = {}, currentUser, onToggleSettlement }) {
-  const summary = computeTripSummary(members, expenses);
+  const summary = computeTripSummary(members, expenses, currentUser?.uid);
   const [copiedJoinCode, setCopiedJoinCode] = useState(false);
   const currency = trip?.baseCurrency || '₹';
   const currentUserMember = currentUser ? members.find(m => m.uid === currentUser.uid) : null;
@@ -32,11 +33,13 @@ export default function SettlementView({ trip, members, expenses, settlements = 
     currentUser && (currentUserMember?.role === 'admin' || trip?.creatorUid === currentUser.uid)
   );
 
-  const copyJoinCode = () => {
+  const copyJoinCode = async () => {
     if (!trip?.joinCode) return;
-    navigator.clipboard.writeText(trip.joinCode);
-    setCopiedJoinCode(true);
-    setTimeout(() => setCopiedJoinCode(false), 2000);
+    const ok = await copyToClipboard(trip.joinCode);
+    if (ok) {
+      setCopiedJoinCode(true);
+      setTimeout(() => setCopiedJoinCode(false), 2000);
+    }
   };
 
   const toggleSettleTransaction = async (tx) => {
@@ -79,7 +82,9 @@ export default function SettlementView({ trip, members, expenses, settlements = 
     } else {
       summary.settlementPlan.forEach((tx, i) => {
         const isSettled = Boolean(settlements[getTransactionKey(tx)]);
-        text += `${i + 1}. *${tx.fromName}* ➔ pays *${tx.toName}*: ${formatCurrencyAmount(tx.amount, currency)}${isSettled ? ' ✅' : ''}\n`;
+        const fromLabel = tx.fromExportName || tx.fromName;
+        const toLabel = tx.toExportName || tx.toName;
+        text += `${i + 1}. *${fromLabel}* ➔ pays *${toLabel}*: ${formatCurrencyAmount(tx.amount, currency)}${isSettled ? ' ✅' : ''}\n`;
       });
     }
 
@@ -89,7 +94,7 @@ export default function SettlementView({ trip, members, expenses, settlements = 
 
   const exportCsvSummary = () => {
     const escapeCsv = (val) => `"${String(val ?? '').replace(/"/g, '""')}"`;
-    const memberNameById = new Map(members.map(m => [m.id, m.name]));
+    const memberNameById = new Map(summary.memberSummaries.map(m => [m.id, m.exportName || m.name]));
 
     const sortedExpenses = [...expenses].sort(
       (a, b) => new Date(a.dateTimestamp || 0).getTime() - new Date(b.dateTimestamp || 0).getTime()
@@ -109,7 +114,7 @@ export default function SettlementView({ trip, members, expenses, settlements = 
       ],
       [],
       ['DETAILED EXPENSES'],
-      ['Date & Time', 'Title', 'Category', 'Paid By', 'Total Amount', 'Currency', 'Split Type', 'Fixed Cost', 'Split Breakdown'],
+      ['Date & Time', 'Title', 'Category', 'Paid By', 'Total Amount', 'Currency', 'Split Type', 'Split Breakdown'],
       ...sortedExpenses.map((exp) => {
         const splits = calculateSplits(
           exp.totalAmount,
@@ -131,7 +136,6 @@ export default function SettlementView({ trip, members, expenses, settlements = 
           exp.totalAmount ?? 0,
           currency,
           exp.splitType || 'equal',
-          exp.isFixedCost ? 'Yes' : 'No',
           breakdown
         ];
       }),
@@ -139,7 +143,7 @@ export default function SettlementView({ trip, members, expenses, settlements = 
       ['MEMBER BALANCES'],
       ['Member', 'Total Paid Out', 'Total Consumed', 'Net Balance', 'Currency'],
       ...summary.memberSummaries.map(m => [
-        m.name,
+        m.exportName || m.name,
         m.totalPaid,
         m.totalConsumed,
         m.netBalance,
@@ -149,8 +153,8 @@ export default function SettlementView({ trip, members, expenses, settlements = 
       ['SETTLEMENT TRANSFERS'],
       ['From', 'To', 'Amount', 'Currency', 'Status'],
       ...summary.settlementPlan.map(tx => [
-        tx.fromName,
-        tx.toName,
+        tx.fromExportName || tx.fromName,
+        tx.toExportName || tx.toName,
         tx.amount,
         currency,
         settlements[getTransactionKey(tx)] ? 'Settled' : 'Pending'
@@ -350,7 +354,14 @@ export default function SettlementView({ trip, members, expenses, settlements = 
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center space-x-2 min-w-0">
                     <span className="w-3 h-3 rounded-full flex-shrink-0" style={{ backgroundColor: dotColor }}></span>
-                    <span className="font-bold text-gray-900 text-sm truncate">{m.name}</span>
+                    <div className="min-w-0">
+                      <span className="font-bold text-gray-900 text-sm block truncate">
+                        {m.isCurrentUser && m.isDuplicateName ? m.displayName : m.name}
+                      </span>
+                      {m.isDuplicateName && !m.isCurrentUser && m.email && (
+                        <span className="text-[11px] text-gray-500 block truncate">{m.email}</span>
+                      )}
+                    </div>
                   </div>
                   <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold flex-shrink-0 ${
                     isOwed ? 'bg-emerald-100 text-emerald-800' : owes ? 'bg-rose-100 text-rose-800' : 'bg-gray-200 text-gray-700'
@@ -398,7 +409,7 @@ export default function SettlementView({ trip, members, expenses, settlements = 
                   <tr key={m.id} className="hover:bg-gray-50">
                     <td className="py-3 px-4 font-bold text-gray-900 flex items-center space-x-2">
                       <span className="w-3 h-3 rounded-full flex-shrink-0" style={{ backgroundColor: dotColor }}></span>
-                      <span>{m.name}</span>
+                      <span>{m.displayName || m.name}</span>
                     </td>
                     <td className="py-3 px-4 font-semibold text-emerald-600">
                       {formatCurrencyAmount(m.totalPaid, currency)}
@@ -440,12 +451,16 @@ export default function SettlementView({ trip, members, expenses, settlements = 
               <ResponsiveContainer width="100%" height="100%">
                 <RePieChart>
                   <Pie
+                    key={`pie-${pieData.length}`}
                     data={pieData}
                     cx="50%"
                     cy="50%"
                     innerRadius={40}
                     outerRadius={70}
-                    paddingAngle={5}
+                    minAngle={pieData.length > 1 ? 8 : 0}
+                    paddingAngle={0}
+                    stroke="none"
+                    isAnimationActive={pieData.length > 1}
                     dataKey="value"
                   >
                     {pieData.map((entry, index) => (

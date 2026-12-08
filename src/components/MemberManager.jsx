@@ -1,7 +1,33 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Users, UserPlus, Shield, Edit2, Trash2, Share2, Copy, Check, X, LogOut } from 'lucide-react';
 import { toLocalDateTimeInput, getDefaultDateTimeForTrip } from '../utils/date';
-import { getMemberEntryExit, getTripTimeBounds, clampTimestampToBounds } from '../utils/presence';
+import {
+  getMemberEntryExit,
+  getTripTimeBounds,
+  hasTripEnded,
+  clampTimestampToBounds,
+  getMemberLifecycleStatus,
+  isUserTripAdmin
+} from '../utils/presence';
+import { copyToClipboard } from '../utils/clipboard';
+
+const MEMBER_STATUS_CONFIG = {
+  yet_to_start: {
+    label: 'Yet to Start',
+    badgeClass: 'bg-amber-100 text-amber-800 border border-amber-200',
+    dotClass: 'bg-amber-500'
+  },
+  active: {
+    label: 'Active',
+    badgeClass: 'bg-emerald-100 text-emerald-800 border border-emerald-200',
+    dotClass: 'bg-emerald-500 animate-pulse'
+  },
+  left: {
+    label: 'Left',
+    badgeClass: 'bg-rose-100 text-rose-800 border border-rose-200',
+    dotClass: 'bg-rose-500'
+  }
+};
 import { useToast } from '../context/ToastContext';
 
 const AVATAR_PALETTE = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#8b5cf6', '#ec4899'];
@@ -27,13 +53,21 @@ export default function MemberManager({ trip, stops = [], members, onAddMember, 
   const [editingMember, setEditingMember] = useState(null);
   const [editJoinedAt, setEditJoinedAt] = useState('');
   const [editLeftAt, setEditLeftAt] = useState('');
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   const tripBounds = getTripTimeBounds(stops, trip);
   const minInputBound = tripBounds.minEntryMs !== null ? toLocalDateTimeInput(new Date(tripBounds.minEntryMs)) : undefined;
   const maxInputBound = tripBounds.maxExitMs !== null ? toLocalDateTimeInput(new Date(tripBounds.maxExitMs)) : undefined;
 
-  const currentUserMember = currentUser ? members.find(m => m.uid === currentUser.uid) : null;
-  const isCurrentAdmin = currentUserMember?.role === 'admin' || trip?.creatorUid === currentUser?.uid;
+  const isCurrentAdmin = isUserTripAdmin(trip, members, currentUser?.uid);
+  const tripEnded = hasTripEnded(stops, trip, nowMs, members);
+  const canEditMemberDates = (member) =>
+    isCurrentAdmin || Boolean(currentUser && member?.uid === currentUser.uid);
+
+  useEffect(() => {
+    const interval = setInterval(() => setNowMs(Date.now()), 30000);
+    return () => clearInterval(interval);
+  }, []);
 
   useEffect(() => {
     if (!isAddModalOpen && !editingMember) return;
@@ -47,11 +81,13 @@ export default function MemberManager({ trip, stops = [], members, onAddMember, 
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isAddModalOpen, editingMember]);
 
-  const copyJoinCode = () => {
+  const copyJoinCode = async () => {
     if (!trip?.joinCode) return;
-    navigator.clipboard.writeText(trip.joinCode);
-    setCopiedJoinCode(true);
-    setTimeout(() => setCopiedJoinCode(false), 2000);
+    const ok = await copyToClipboard(trip.joinCode);
+    if (ok) {
+      setCopiedJoinCode(true);
+      setTimeout(() => setCopiedJoinCode(false), 2000);
+    }
   };
 
   const openAddModal = () => {
@@ -78,6 +114,18 @@ export default function MemberManager({ trip, stops = [], members, onAddMember, 
     if (addingMemberRef.current) return;
     if (!name.trim()) return;
 
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      showToast('Please enter a valid email address.', 'warning');
+      return;
+    }
+
+    const normalizedEmail = trimmedEmail.toLowerCase();
+    if (members.some(m => (m.email || '').trim().toLowerCase() === normalizedEmail)) {
+      showToast('A member with this email is already in the trip.', 'warning');
+      return;
+    }
+
     const joinedMs = new Date(joinedAt).getTime();
     if (Number.isNaN(joinedMs)) {
       showToast('Please enter a valid entry date and time.', 'warning');
@@ -94,7 +142,7 @@ export default function MemberManager({ trip, stops = [], members, onAddMember, 
 
     const newMemberData = {
       name: name.trim(),
-      email: email.trim() || `${name.trim().toLowerCase().replace(/\s+/g, '')}@example.com`,
+      email: trimmedEmail,
       role,
       avatarColor: AVATAR_PALETTE[Math.floor(Math.random() * AVATAR_PALETTE.length)],
       joinedAt: new Date(joinedMs).toISOString(),
@@ -115,6 +163,10 @@ export default function MemberManager({ trip, stops = [], members, onAddMember, 
   };
 
   const openDatesModal = (member) => {
+    if (!canEditMemberDates(member)) {
+      showToast('You can only edit your own entry and exit times.', 'error');
+      return;
+    }
     const entryExit = getMemberEntryExit(member);
     const rawJoinMs = entryExit.joinedAt ? new Date(entryExit.joinedAt).getTime() : Date.now();
     const clampedJoinMs = clampTimestampToBounds(rawJoinMs, tripBounds) ?? rawJoinMs;
@@ -137,6 +189,10 @@ export default function MemberManager({ trip, stops = [], members, onAddMember, 
     e.preventDefault();
     if (savingDatesRef.current) return;
     if (!editingMember) return;
+    if (!canEditMemberDates(editingMember)) {
+      showToast('You can only edit your own entry and exit times.', 'error');
+      return;
+    }
 
     if (!editJoinedAt) {
       showToast('Please select an entry date and time.', 'warning');
@@ -272,12 +328,14 @@ export default function MemberManager({ trip, stops = [], members, onAddMember, 
           const isAdmin = member.role === 'admin';
           const isCreator = trip?.creatorUid && member.uid === trip.creatorUid;
           const isCurrentUserCard = Boolean(currentUser && member.uid === currentUser.uid);
+          const allowEditDates = canEditMemberDates(member);
           const hasUserLeftTrip = Boolean(member.uid && Array.isArray(trip?.leftUids) && trip.leftUids.includes(member.uid));
           const entryExit = getMemberEntryExit(member);
           const displayJoinedMs = entryExit.joinedAt
             ? clampTimestampToBounds(new Date(entryExit.joinedAt).getTime(), tripBounds)
             : tripBounds.minEntryMs;
-          const isCurrentlyActive = !entryExit.leftAt && !hasUserLeftTrip;
+          const lifecycleStatus = getMemberLifecycleStatus(member, trip, tripBounds, nowMs);
+          const statusConfig = MEMBER_STATUS_CONFIG[lifecycleStatus] || MEMBER_STATUS_CONFIG.active;
           const bgColor = isValidCssColor(member.avatarColor) ? member.avatarColor : '#3b82f6';
           const photoUrl = member.photoURL || (typeof member.avatarColor === 'string' && member.avatarColor.startsWith('http') ? member.avatarColor : null);
 
@@ -310,27 +368,29 @@ export default function MemberManager({ trip, stops = [], members, onAddMember, 
                     </div>
                   </div>
 
-                  {/* Status Badge */}
-                  <span className={`px-2.5 py-1 rounded-full text-[11px] sm:text-xs font-semibold flex items-center space-x-1 flex-shrink-0 ${
-                    isCurrentlyActive ? 'bg-emerald-100 text-emerald-800 border border-emerald-200' : 'bg-rose-100 text-rose-800 border border-rose-200'
-                  }`}>
-                    <span className={`w-2 h-2 rounded-full ${isCurrentlyActive ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`}></span>
-                    <span>{isCurrentlyActive ? 'Active' : 'Left'}</span>
-                  </span>
+                  {/* Status Badge (hidden once the trip ends) */}
+                  {!tripEnded && (
+                    <span className={`px-2.5 py-1 rounded-full text-[11px] sm:text-xs font-semibold flex items-center space-x-1 flex-shrink-0 ${statusConfig.badgeClass}`}>
+                      <span className={`w-2 h-2 rounded-full ${statusConfig.dotClass}`}></span>
+                      <span>{statusConfig.label}</span>
+                    </span>
+                  )}
                 </div>
 
                 {/* Entry & Exit Summary */}
                 <div className="mb-4 bg-gray-50 rounded-xl p-3 border border-gray-100">
                   <div className="text-xs font-semibold text-gray-700 uppercase mb-2 flex items-center justify-between gap-2">
                     <span>Entry &amp; Exit Time</span>
-                    <button
-                      type="button"
-                      onClick={() => openDatesModal(member)}
-                      className="text-blue-600 hover:text-blue-700 font-bold underline flex items-center space-x-1 flex-shrink-0"
-                    >
-                      <Edit2 className="w-3 h-3" />
-                      <span>Edit</span>
-                    </button>
+                    {allowEditDates && (
+                      <button
+                        type="button"
+                        onClick={() => openDatesModal(member)}
+                        className="text-blue-600 hover:text-blue-700 font-bold underline flex items-center space-x-1 flex-shrink-0"
+                      >
+                        <Edit2 className="w-3 h-3" />
+                        <span>Edit</span>
+                      </button>
+                    )}
                   </div>
                   <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-1 bg-white px-2.5 py-2 rounded-lg border border-gray-200 text-xs text-gray-600">
                     <span>
@@ -354,7 +414,7 @@ export default function MemberManager({ trip, stops = [], members, onAddMember, 
                           Until {new Date(tripBounds.maxExitIso).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
                         </strong>
                       ) : (
-                        <strong className="text-emerald-600 font-bold">Present (Active)</strong>
+                        <strong className="text-gray-900">Trip End</strong>
                       )}
                     </span>
                   </div>
@@ -387,7 +447,7 @@ export default function MemberManager({ trip, stops = [], members, onAddMember, 
                     </button>
                   )}
 
-                  {isCurrentUserCard && !hasUserLeftTrip && onLeaveTrip && (
+                  {isCurrentUserCard && !hasUserLeftTrip && !tripEnded && onLeaveTrip && (
                     <button
                       type="button"
                       onClick={() => onLeaveTrip(trip.id)}
@@ -399,13 +459,15 @@ export default function MemberManager({ trip, stops = [], members, onAddMember, 
                   )}
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => openDatesModal(member)}
-                  className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg font-semibold transition-colors"
-                >
-                  Edit Entry / Exit
-                </button>
+                {allowEditDates && (
+                  <button
+                    type="button"
+                    onClick={() => openDatesModal(member)}
+                    className="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg font-semibold transition-colors"
+                  >
+                    Edit Entry / Exit
+                  </button>
+                )}
               </div>
             </div>
           );
@@ -451,9 +513,10 @@ export default function MemberManager({ trip, stops = [], members, onAddMember, 
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Email (Optional)</label>
+                <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Email</label>
                 <input
                   type="email"
+                  required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="riya@example.com"

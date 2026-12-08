@@ -1,9 +1,16 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Receipt, Plus, Calendar, Edit3, Trash2, Share2, Copy, Check, Search, X } from 'lucide-react';
-import { isMemberPresentAt, getTripTimeBounds } from '../utils/presence';
+import {
+  isMemberPresentAt,
+  getTripTimeBounds,
+  isUserTripAdmin,
+  buildMemberDisplayNameMap,
+  formatMemberDisplayName
+} from '../utils/presence';
 import { calculateSplits } from '../utils/settlement';
 import { toLocalDateTimeInput, getDefaultDateTimeForTrip, formatCurrencyAmount } from '../utils/date';
 import { useToast } from '../context/ToastContext';
+import { copyToClipboard } from '../utils/clipboard';
 
 const CATEGORIES = [
   { id: 'stay', label: 'Hotel & Stay', icon: '🏨', color: 'bg-amber-100 text-amber-800 border-amber-200' },
@@ -14,8 +21,10 @@ const CATEGORIES = [
   { id: 'other', label: 'Other', icon: '📦', color: 'bg-gray-100 text-gray-800 border-gray-200' },
 ];
 
-export default function ExpenseTracker({ trip, stops = [], members, expenses, onSaveExpense, onDeleteExpense }) {
+export default function ExpenseTracker({ trip, stops = [], members, expenses, currentUser, onSaveExpense, onDeleteExpense }) {
   const tripBounds = getTripTimeBounds(stops, trip);
+  const isCurrentAdmin = isUserTripAdmin(trip, members, currentUser?.uid);
+  const { duplicateNames, map: memberDisplayNameMap } = buildMemberDisplayNameMap(members, currentUser?.uid);
   const { showToast } = useToast();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingExpense, setEditingExpense] = useState(null);
@@ -34,7 +43,6 @@ export default function ExpenseTracker({ trip, stops = [], members, expenses, on
   const [splitType, setSplitType] = useState('equal'); // 'equal' | 'exact'
   const [selectedParticipantIds, setSelectedParticipantIds] = useState([]);
   const [exactAmounts, setExactAmounts] = useState({});
-  const [isFixedCost, setIsFixedCost] = useState(false);
 
   useEffect(() => {
     if (!isModalOpen) return;
@@ -47,11 +55,13 @@ export default function ExpenseTracker({ trip, stops = [], members, expenses, on
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isModalOpen]);
 
-  const copyJoinCode = () => {
+  const copyJoinCode = async () => {
     if (!trip?.joinCode) return;
-    navigator.clipboard.writeText(trip.joinCode);
-    setCopiedJoinCode(true);
-    setTimeout(() => setCopiedJoinCode(false), 2000);
+    const ok = await copyToClipboard(trip.joinCode);
+    if (ok) {
+      setCopiedJoinCode(true);
+      setTimeout(() => setCopiedJoinCode(false), 2000);
+    }
   };
 
   const handleDateChange = (newDateStr) => {
@@ -71,9 +81,9 @@ export default function ExpenseTracker({ trip, stops = [], members, expenses, on
     setCategory('food');
     const defaultDate = toLocalDateTimeInput(new Date());
     setDateTimestamp(defaultDate);
-    setPaidById(members[0]?.id || '');
+    const currentMember = currentUser ? members.find(m => m.uid === currentUser.uid) : null;
+    setPaidById(currentMember?.id || members[0]?.id || '');
     setSplitType('equal');
-    setIsFixedCost(false);
 
     const presentIds = members
       .filter(m => isMemberPresentAt(m, defaultDate, tripBounds))
@@ -83,7 +93,14 @@ export default function ExpenseTracker({ trip, stops = [], members, expenses, on
     setIsModalOpen(true);
   };
 
+  const canModifyExpense = (exp) =>
+    isCurrentAdmin || Boolean(currentUser?.uid && exp?.createdByUid === currentUser.uid);
+
   const openEditModal = (exp) => {
+    if (!canModifyExpense(exp)) {
+      showToast('You can only edit expenses you added.', 'error');
+      return;
+    }
     setEditingExpense(exp);
     setTitle(exp.title || '');
     setTotalAmount(exp.totalAmount ?? '');
@@ -93,7 +110,6 @@ export default function ExpenseTracker({ trip, stops = [], members, expenses, on
     setSplitType(exp.splitType || 'equal');
     setSelectedParticipantIds(exp.participantIds || []);
     setExactAmounts(exp.exactAmounts || {});
-    setIsFixedCost(exp.isFixedCost || false);
     setIsModalOpen(true);
   };
 
@@ -179,8 +195,7 @@ export default function ExpenseTracker({ trip, stops = [], members, expenses, on
       paidById,
       splitType,
       participantIds: selectedParticipantIds,
-      exactAmounts: splitType === 'exact' ? scopedExactAmounts : {},
-      isFixedCost
+      exactAmounts: splitType === 'exact' ? scopedExactAmounts : {}
     };
 
     submittingRef.current = true;
@@ -199,8 +214,17 @@ export default function ExpenseTracker({ trip, stops = [], members, expenses, on
   };
 
   const getMemberName = (id) => {
-    const m = members.find(mem => mem.id === id);
-    return m ? m.name : 'Unknown';
+    return memberDisplayNameMap.get(id) || 'Unknown';
+  };
+
+  const getAddedByName = (exp) => {
+    if (exp?.createdByUid) {
+      const creatorMember = members.find(m => m.uid === exp.createdByUid);
+      if (creatorMember?.name) {
+        return formatMemberDisplayName(creatorMember, duplicateNames, currentUser?.uid);
+      }
+    }
+    return exp?.createdByName || 'Unknown';
   };
 
   const filteredExpenses = expenses.filter(exp => {
@@ -344,7 +368,9 @@ export default function ExpenseTracker({ trip, stops = [], members, expenses, on
           filteredExpenses.map((exp) => {
             const catObj = getCategoryObj(exp.category);
             const payerName = getMemberName(exp.paidById);
+            const addedByName = getAddedByName(exp);
             const computedSplits = calculateSplits(exp.totalAmount, exp.participantIds || [], exp.splitType, exp.exactAmounts);
+            const canEdit = canModifyExpense(exp);
 
             return (
               <div key={exp.id} className="bg-white rounded-2xl border border-gray-200 p-4 sm:p-5 shadow-sm hover:shadow-md transition-shadow">
@@ -354,19 +380,18 @@ export default function ExpenseTracker({ trip, stops = [], members, expenses, on
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center flex-wrap gap-1.5 sm:gap-2">
                         <h3 className="text-base sm:text-lg font-bold text-gray-900 break-words">{exp.title}</h3>
-                        {exp.isFixedCost && (
-                          <span className="text-[11px] bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full font-semibold border border-amber-200">
-                            Fixed Upfront Cost
-                          </span>
-                        )}
                       </div>
-                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-gray-500 mt-1">
-                        <span className="flex items-center space-x-1">
+                      <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 text-xs text-gray-500 mt-1.5">
+                        <span className="flex items-center space-x-1 mr-1">
                           <Calendar className="w-3.5 h-3.5 text-gray-400" />
                           <span>{new Date(exp.dateTimestamp).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
                         </span>
-                        <span className="hidden sm:inline">•</span>
-                        <span>Paid by: <strong className="text-gray-800 font-semibold">{payerName}</strong></span>
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-gray-100 text-gray-600 border border-gray-200">
+                          Paid by: <strong className="text-gray-900 font-semibold ml-1">{payerName}</strong>
+                        </span>
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-100">
+                          Added by: <strong className="text-indigo-900 font-semibold ml-1">{addedByName}</strong>
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -381,26 +406,28 @@ export default function ExpenseTracker({ trip, stops = [], members, expenses, on
                       </div>
                     </div>
 
-                    <div className="flex items-center space-x-1 flex-shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(exp)}
-                        className="p-2 text-gray-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors"
-                        title="Edit Expense"
-                        aria-label={`Edit ${exp.title}`}
-                      >
-                        <Edit3 className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onDeleteExpense(exp.id)}
-                        className="p-2 text-gray-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                        title="Delete Expense"
-                        aria-label={`Delete ${exp.title}`}
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
+                    {canEdit && (
+                      <div className="flex items-center space-x-1 flex-shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(exp)}
+                          className="p-2 text-gray-500 hover:text-emerald-600 hover:bg-emerald-50 rounded-lg transition-colors"
+                          title="Edit Expense"
+                          aria-label={`Edit ${exp.title}`}
+                        >
+                          <Edit3 className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteExpense(exp.id)}
+                          className="p-2 text-gray-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                          title="Delete Expense"
+                          aria-label={`Delete ${exp.title}`}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
 
@@ -417,7 +444,7 @@ export default function ExpenseTracker({ trip, stops = [], members, expenses, on
                           isPayer ? 'bg-emerald-50 text-emerald-800 border-emerald-200 font-semibold' : 'bg-white text-gray-700 border-gray-200'
                         }`}
                       >
-                        <span className="truncate max-w-[120px]">{name}:</span>
+                        <span className="truncate max-w-[220px] sm:max-w-none">{name}:</span>
                         <strong className="text-gray-900">{formatCurrencyAmount(share, currency)}</strong>
                         {isPayer && <span className="text-[10px] bg-emerald-200 text-emerald-900 px-1 rounded ml-1">Payer</span>}
                       </span>
@@ -519,35 +546,23 @@ export default function ExpenseTracker({ trip, stops = [], members, expenses, on
                     className="w-full px-3 py-2.5 border border-gray-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none text-sm bg-white font-semibold text-gray-800"
                   >
                     {members.map(m => (
-                      <option key={m.id} value={m.id}>{m.name}</option>
+                      <option key={m.id} value={m.id}>{formatMemberDisplayName(m, duplicateNames, currentUser?.uid)}</option>
                     ))}
                   </select>
                 </div>
               </div>
 
-              {/* Split Type & Fixed Cost Checkbox */}
-              <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 bg-gray-50 p-3 rounded-xl border border-gray-200">
-                <div className="flex items-center space-x-3">
-                  <label className="text-xs font-semibold text-gray-700 uppercase">Split Type:</label>
-                  <select
-                    value={splitType}
-                    onChange={(e) => setSplitType(e.target.value)}
-                    className="px-2.5 py-1.5 border border-gray-300 rounded-lg text-xs font-semibold bg-white"
-                  >
-                    <option value="equal">Equal Split</option>
-                    <option value="exact">Exact Amounts</option>
-                  </select>
-                </div>
-
-                <label className="flex items-center space-x-2 text-xs font-semibold text-gray-700 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={isFixedCost}
-                    onChange={(e) => setIsFixedCost(e.target.checked)}
-                    className="rounded text-emerald-600 focus:ring-emerald-500"
-                  />
-                  <span>Fixed Upfront Cost</span>
-                </label>
+              {/* Split Type */}
+              <div className="flex items-center justify-between bg-gray-50 p-3 rounded-xl border border-gray-200">
+                <label className="text-xs font-semibold text-gray-700 uppercase">Split Type:</label>
+                <select
+                  value={splitType}
+                  onChange={(e) => setSplitType(e.target.value)}
+                  className="px-2.5 py-1.5 border border-gray-300 rounded-lg text-xs font-semibold bg-white"
+                >
+                  <option value="equal">Equal Split</option>
+                  <option value="exact">Exact Amounts</option>
+                </select>
               </div>
 
               {/* Participant Selection */}
@@ -591,7 +606,9 @@ export default function ExpenseTracker({ trip, stops = [], members, expenses, on
                           />
                           <div className="min-w-0">
                             <div className="text-sm font-semibold text-gray-900 flex items-center gap-1.5 flex-wrap">
-                              <span className="truncate max-w-[160px] sm:max-w-none">{member.name}</span>
+                              <span className="truncate max-w-[200px] sm:max-w-none">
+                                {formatMemberDisplayName(member, duplicateNames, currentUser?.uid)}
+                              </span>
                               {!isPresent ? (
                                 <span className="text-[10px] bg-rose-100 text-rose-800 px-1.5 py-0.5 rounded font-medium border border-rose-200 flex-shrink-0">
                                   Inactive
