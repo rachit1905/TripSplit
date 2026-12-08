@@ -325,5 +325,5 @@ Implemented across [`src/App.jsx`](src/App.jsx), [`src/components/MemberManager.
 
 ```bash
 npm run build
-npx firebase-tools deploy --only hosting
+npx firebase deploy --only hosting
 ```
