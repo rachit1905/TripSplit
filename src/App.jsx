@@ -1,14 +1,15 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { auth, onAuthStateChanged, signOut } from './firebase/config';
 import { Compass, Users, Sparkles, AlertCircle } from 'lucide-react';
 import Navbar from './components/Navbar';
 import RouteManager from './components/RouteManager';
 import ExpenseTracker from './components/ExpenseTracker';
 import MemberManager from './components/MemberManager';
-import SettlementView from './components/SettlementView';
 import JoinTripModal from './components/JoinTripModal';
 import AccountModal from './components/AccountModal';
 import LandingPage from './components/LandingPage';
+
+const SettlementView = lazy(() => import('./components/SettlementView'));
 import { dbService } from './services/db';
 import { defaultDemoTrip, defaultDemoMembers, defaultDemoStops, defaultDemoExpenses } from './utils/demoData';
 import { areAllSettlementsDone } from './utils/settlement';
@@ -26,6 +27,98 @@ import { ToastProvider, useToast } from './context/ToastContext';
 import { ConfirmProvider, useConfirm } from './context/ConfirmContext';
 
 const PENDING_JOIN_STORAGE_KEY = 'tripsplit_pending_join_code';
+const ACTIVE_TRIP_STORAGE_PREFIX = 'tripsplit_active_trip_';
+
+function getSavedTripIdForUser(uid) {
+  if (!uid) return '';
+  try {
+    return localStorage.getItem(`${ACTIVE_TRIP_STORAGE_PREFIX}${uid}`) || '';
+  } catch {
+    return '';
+  }
+}
+
+function saveActiveTripIdForUser(uid, tripId) {
+  if (!uid) return;
+  try {
+    const key = `${ACTIVE_TRIP_STORAGE_PREFIX}${uid}`;
+    if (tripId) {
+      localStorage.setItem(key, tripId);
+    } else {
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function TripContentSkeleton() {
+  return (
+    <div className="max-w-5xl mx-auto px-3 sm:px-4 py-5 sm:py-8 space-y-6 animate-pulse" aria-busy="true" aria-label="Loading trip content">
+      <div className="rounded-2xl bg-gray-200/80 p-5 sm:p-6 h-32 sm:h-36 flex flex-col justify-between">
+        <div className="space-y-2.5">
+          <div className="h-3 w-32 bg-gray-300 rounded" />
+          <div className="h-7 w-56 sm:w-72 bg-gray-300 rounded-lg" />
+          <div className="h-3.5 w-48 sm:w-80 bg-gray-300/80 rounded" />
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-6">
+        {[0, 1, 2].map((idx) => (
+          <div
+            key={idx}
+            className={`bg-white rounded-2xl border border-gray-200 p-4 sm:p-5 shadow-sm space-y-3 ${
+              idx === 2 ? 'md:col-span-2' : ''
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center space-x-3">
+                <div className="w-10 h-10 rounded-xl bg-gray-200" />
+                <div className="space-y-2">
+                  <div className="h-4 w-36 bg-gray-200 rounded" />
+                  <div className="h-3 w-24 bg-gray-100 rounded" />
+                </div>
+              </div>
+              <div className="h-6 w-16 bg-gray-200 rounded-full" />
+            </div>
+            <div className="h-12 bg-gray-100 rounded-xl" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function BootSkeleton() {
+  return (
+    <div className="min-h-screen bg-gray-50 flex flex-col" aria-busy="true" aria-label="Loading TripSplit">
+      <header className="bg-white border-b border-gray-200 sticky top-0 z-40 shadow-sm">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 animate-pulse">
+          <div className="flex justify-between items-center h-14 sm:h-16 gap-3">
+            <div className="flex items-center space-x-3">
+              <div className="w-10 sm:w-28 h-9 bg-gray-200 rounded-xl" />
+              <div className="w-32 sm:w-44 h-9 bg-gray-100 rounded-xl" />
+            </div>
+            <div className="flex items-center space-x-2">
+              <div className="hidden sm:block w-20 h-8 bg-gray-100 rounded-lg" />
+              <div className="hidden sm:block w-24 h-8 bg-gray-200 rounded-lg" />
+              <div className="w-16 sm:w-28 h-8 bg-gray-100 rounded-lg" />
+            </div>
+          </div>
+          <div className="flex space-x-3 border-t border-gray-100 py-2">
+            <div className="h-8 w-20 bg-gray-100 rounded-lg" />
+            <div className="h-8 w-24 bg-gray-100 rounded-lg" />
+            <div className="h-8 w-24 bg-gray-100 rounded-lg" />
+            <div className="h-8 w-24 bg-gray-100 rounded-lg" />
+          </div>
+        </div>
+      </header>
+      <main className="flex-1">
+        <TripContentSkeleton />
+      </main>
+    </div>
+  );
+}
 
 function getInitialPendingJoinCode() {
   try {
@@ -130,7 +223,9 @@ function AppContent() {
         setUserTrips(initialTrips);
         tripsRef.current = new Set(initialTrips.map(t => t.id));
         if (initialTrips.length > 0 && !currentTripIdRef.current) {
-          setCurrentTripId(initialTrips[0].id);
+          const savedId = getSavedTripIdForUser(user.uid);
+          const matchedSaved = savedId && initialTrips.some(t => t.id === savedId);
+          setCurrentTripId(matchedSaved ? savedId : initialTrips[0].id);
         }
       } catch (err) {
         console.error('Failed to load user trips:', err);
@@ -152,7 +247,9 @@ function AppContent() {
       if (currentTripIdRef.current && removedIds.includes(currentTripIdRef.current)) {
         setCurrentTripId(myTrips.length > 0 ? myTrips[0].id : null);
       } else if (!currentTripIdRef.current && myTrips.length > 0) {
-        setCurrentTripId(myTrips[0].id);
+        const savedId = getSavedTripIdForUser(user.uid);
+        const matchedSaved = savedId && myTrips.some(t => t.id === savedId);
+        setCurrentTripId(matchedSaved ? savedId : myTrips[0].id);
       }
 
       // Keep active trip header metadata synced when updated
@@ -203,6 +300,12 @@ function AppContent() {
       setInitialTripReady(true);
     }
   }, [authLoading, user, tripsLoaded, currentTripId, dataLoaded]);
+
+  // Persist active trip selection per signed-in user across page reloads
+  useEffect(() => {
+    if (!user?.uid || !tripsLoaded) return;
+    saveActiveTripIdForUser(user.uid, currentTripId);
+  }, [user?.uid, tripsLoaded, currentTripId]);
 
   // Keep live settlement completion, ended status, and admin status for current trip
   useEffect(() => {
@@ -1114,12 +1217,7 @@ function AppContent() {
   // Prevent landing page or empty-state flashes on initial load
   const isBooting = authLoading || (Boolean(user) && !initialTripReady);
   if (isBooting) {
-    return (
-      <div className="min-h-screen bg-gray-50 flex flex-col items-center justify-center p-4">
-        <div className="w-12 h-12 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mb-4" />
-        <p className="text-sm font-medium text-gray-600">Loading TripSplit...</p>
-      </div>
-    );
+    return <BootSkeleton />;
   }
 
   // Show landing page for logged out users
@@ -1241,12 +1339,9 @@ function AppContent() {
           </div>
         )}
 
-        {/* Loading Spinner for Selected Trip */}
+        {/* Loading Skeleton for Selected Trip */}
         {currentTripId && !dataLoaded && !trip && (
-          <div className="max-w-5xl mx-auto px-4 py-20 text-center">
-            <div className="w-12 h-12 border-4 border-blue-600 border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
-            <p className="text-gray-600">Loading trip data...</p>
-          </div>
+          <TripContentSkeleton />
         )}
 
         {/* Selected Trip Not Found */}
@@ -1306,14 +1401,16 @@ function AppContent() {
         )}
 
         {trip && currentTab === 'settlement' && (
-          <SettlementView
-            trip={trip}
-            members={members}
-            expenses={expenses}
-            settlements={settlements}
-            currentUser={user}
-            onToggleSettlement={handleToggleSettlement}
-          />
+          <Suspense fallback={<TripContentSkeleton />}>
+            <SettlementView
+              trip={trip}
+              members={members}
+              expenses={expenses}
+              settlements={settlements}
+              currentUser={user}
+              onToggleSettlement={handleToggleSettlement}
+            />
+          </Suspense>
         )}
       </main>
 

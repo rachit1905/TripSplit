@@ -141,7 +141,7 @@ export default function Navbar({
                 {isTripMenuOpen && (
                   <div className="absolute top-full mt-2 left-0 w-72 max-w-[calc(100vw-1.5rem)] bg-white border border-gray-100 rounded-2xl shadow-2xl py-3 z-50">
                     <div className="px-4 mb-2 flex items-center justify-between">
-                      <span className="text-[10px] font-bold text-gray-400 uppercase tracking-widest">My Trips</span>
+                      <span className="text-[10px] font-bold text-gray-600 uppercase tracking-widest">My Trips</span>
                       <button
                         type="button"
                         onClick={() => { onOpenJoinModal('join'); setIsTripMenuOpen(false); }}
@@ -154,8 +154,8 @@ export default function Navbar({
                     <div className="max-h-64 overflow-y-auto px-2 space-y-1">
                       {userTrips.length === 0 ? (
                         <div className="text-center py-6">
-                          <FolderOpen className="w-8 h-8 text-gray-300 mx-auto mb-1" />
-                          <p className="text-xs text-gray-400">No saved trips</p>
+                          <FolderOpen className="w-8 h-8 text-gray-400 mx-auto mb-1" />
+                          <p className="text-xs text-gray-500">No saved trips</p>
                         </div>
                       ) : (
                         userTrips.map(t => {
@@ -190,7 +190,7 @@ export default function Navbar({
                                     </span>
                                   )}
                                 </div>
-                                <div className="text-[10px] text-gray-400 truncate">
+                                <div className="text-[10px] text-gray-500 truncate">
                                   {t.origin} → {t.destination}
                                 </div>
                               </button>

@@ -10,6 +10,7 @@ import {
   isUserTripAdmin
 } from '../utils/presence';
 import { copyToClipboard } from '../utils/clipboard';
+import { useModalFocusTrap } from '../utils/useModalFocusTrap';
 
 const MEMBER_STATUS_CONFIG = {
   yet_to_start: {
@@ -48,12 +49,17 @@ export default function MemberManager({ trip, stops = [], members, onAddMember, 
   const [isSavingDates, setIsSavingDates] = useState(false);
   const addingMemberRef = useRef(false);
   const savingDatesRef = useRef(false);
+  const addMemberModalRef = useRef(null);
+  const editDatesModalRef = useRef(null);
 
   // Entry & exit editor modal
   const [editingMember, setEditingMember] = useState(null);
   const [editJoinedAt, setEditJoinedAt] = useState('');
   const [editLeftAt, setEditLeftAt] = useState('');
   const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useModalFocusTrap(isAddModalOpen, addMemberModalRef);
+  useModalFocusTrap(Boolean(editingMember), editDatesModalRef);
 
   const tripBounds = getTripTimeBounds(stops, trip);
   const minInputBound = tripBounds.minEntryMs !== null ? toLocalDateTimeInput(new Date(tripBounds.minEntryMs)) : undefined;
@@ -279,13 +285,13 @@ export default function MemberManager({ trip, stops = [], members, onAddMember, 
         <div className="flex-1 min-w-0">
           <div className="flex items-center space-x-2 text-indigo-100 text-xs sm:text-sm font-semibold uppercase tracking-wider mb-1">
             <Users className="w-4 h-4 text-amber-300 flex-shrink-0" />
-            <span>Collaborative Group & Entry / Exit Tracking</span>
+            <span>Travelers &amp; Roles</span>
           </div>
           <h1 className="text-xl sm:text-2xl lg:text-3xl font-extrabold tracking-tight">
             Trip Members ({members.length})
           </h1>
           <p className="text-indigo-100 text-xs sm:text-sm mt-1">
-            Configure each member&apos;s entry and exit time so expenses are split fairly based on when they were on the trip.
+            Set when each person joins or leaves so they only share expenses during their stay.
           </p>
         </div>
 
@@ -484,7 +490,9 @@ export default function MemberManager({ trip, stops = [], members, onAddMember, 
           aria-label="Add Trip Member"
         >
           <div
-            className="bg-white rounded-2xl shadow-xl max-w-md w-full p-4 sm:p-6 max-h-[90vh] overflow-y-auto relative"
+            ref={addMemberModalRef}
+            tabIndex={-1}
+            className="bg-white rounded-2xl shadow-xl max-w-md w-full p-4 sm:p-6 max-h-[90vh] overflow-y-auto relative focus:outline-none"
             onClick={(e) => e.stopPropagation()}
           >
             <button
@@ -501,8 +509,9 @@ export default function MemberManager({ trip, stops = [], members, onAddMember, 
 
             <form onSubmit={handleAddMemberSubmit} className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Full Name</label>
+                <label htmlFor="member-name-input" className="block text-xs font-semibold text-gray-700 uppercase mb-1">Full Name</label>
                 <input
+                  id="member-name-input"
                   type="text"
                   required
                   value={name}
@@ -513,8 +522,9 @@ export default function MemberManager({ trip, stops = [], members, onAddMember, 
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Email</label>
+                <label htmlFor="member-email-input" className="block text-xs font-semibold text-gray-700 uppercase mb-1">Email</label>
                 <input
+                  id="member-email-input"
                   type="email"
                   required
                   value={email}
@@ -525,8 +535,9 @@ export default function MemberManager({ trip, stops = [], members, onAddMember, 
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Role</label>
+                <label htmlFor="member-role-select" className="block text-xs font-semibold text-gray-700 uppercase mb-1">Role</label>
                 <select
+                  id="member-role-select"
                   value={role}
                   onChange={(e) => setRole(e.target.value)}
                   className="w-full px-3 py-2.5 border border-gray-300 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:outline-none bg-white text-sm"
@@ -537,8 +548,9 @@ export default function MemberManager({ trip, stops = [], members, onAddMember, 
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Entry Date &amp; Time</label>
+                <label htmlFor="member-entry-input" className="block text-xs font-semibold text-gray-700 uppercase mb-1">Entry Date &amp; Time</label>
                 <input
+                  id="member-entry-input"
                   type="datetime-local"
                   required
                   min={minInputBound}
@@ -581,7 +593,9 @@ export default function MemberManager({ trip, stops = [], members, onAddMember, 
           aria-label="Edit Entry and Exit Time"
         >
           <div
-            className="bg-white rounded-2xl shadow-xl max-w-md w-full p-4 sm:p-6 max-h-[90vh] overflow-y-auto relative"
+            ref={editDatesModalRef}
+            tabIndex={-1}
+            className="bg-white rounded-2xl shadow-xl max-w-md w-full p-4 sm:p-6 max-h-[90vh] overflow-y-auto relative focus:outline-none"
             onClick={(e) => e.stopPropagation()}
           >
             <button
@@ -601,8 +615,9 @@ export default function MemberManager({ trip, stops = [], members, onAddMember, 
 
             <form onSubmit={saveEntryExitDates} className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Entry Date &amp; Time</label>
+                <label htmlFor="edit-member-entry-input" className="block text-xs font-semibold text-gray-700 uppercase mb-1">Entry Date &amp; Time</label>
                 <input
+                  id="edit-member-entry-input"
                   type="datetime-local"
                   required
                   min={minInputBound}
@@ -614,11 +629,12 @@ export default function MemberManager({ trip, stops = [], members, onAddMember, 
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">
+                <label htmlFor="edit-member-exit-input" className="block text-xs font-semibold text-gray-700 uppercase mb-1">
                   Exit Date &amp; Time (Empty = Until trip end)
                 </label>
                 <div className="flex space-x-2">
                   <input
+                    id="edit-member-exit-input"
                     type="datetime-local"
                     min={editJoinedAt || minInputBound}
                     max={maxInputBound}

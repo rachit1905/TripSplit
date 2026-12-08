@@ -11,6 +11,7 @@ import { calculateSplits } from '../utils/settlement';
 import { toLocalDateTimeInput, getDefaultDateTimeForTrip, formatCurrencyAmount } from '../utils/date';
 import { useToast } from '../context/ToastContext';
 import { copyToClipboard } from '../utils/clipboard';
+import { useModalFocusTrap } from '../utils/useModalFocusTrap';
 
 const CATEGORIES = [
   { id: 'stay', label: 'Hotel & Stay', icon: '🏨', color: 'bg-amber-100 text-amber-800 border-amber-200' },
@@ -33,6 +34,9 @@ export default function ExpenseTracker({ trip, stops = [], members, expenses, cu
   const [copiedJoinCode, setCopiedJoinCode] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submittingRef = useRef(false);
+  const expenseModalRef = useRef(null);
+
+  useModalFocusTrap(isModalOpen, expenseModalRef);
 
   // Expense form state
   const [title, setTitle] = useState('');
@@ -245,13 +249,13 @@ export default function ExpenseTracker({ trip, stops = [], members, expenses, cu
         <div className="flex-1 min-w-0">
           <div className="flex items-center space-x-2 text-emerald-100 text-xs sm:text-sm font-semibold uppercase tracking-wider mb-1">
             <Receipt className="w-4 h-4 text-amber-300 flex-shrink-0" />
-            <span>Shared Expense Ledger & Smart Split</span>
+            <span>Shared Expenses</span>
           </div>
           <h1 className="text-xl sm:text-2xl lg:text-3xl font-extrabold tracking-tight">
             Trip Expenses ({expenses.length})
           </h1>
           <p className="text-emerald-100 text-xs sm:text-sm mt-1">
-            Automatic presence detection for late joiners & left members, exact rounding, and manual overrides.
+            Record group spending and split it with whoever was part of each expense.
           </p>
         </div>
 
@@ -467,7 +471,9 @@ export default function ExpenseTracker({ trip, stops = [], members, expenses, cu
           aria-label={editingExpense ? 'Edit Expense' : 'Add New Shared Expense'}
         >
           <div
-            className="bg-white rounded-2xl shadow-xl max-w-lg w-full p-4 sm:p-6 max-h-[90vh] overflow-y-auto relative"
+            ref={expenseModalRef}
+            tabIndex={-1}
+            className="bg-white rounded-2xl shadow-xl max-w-lg w-full p-4 sm:p-6 max-h-[90vh] overflow-y-auto relative focus:outline-none"
             onClick={(e) => e.stopPropagation()}
           >
             <button
@@ -486,8 +492,9 @@ export default function ExpenseTracker({ trip, stops = [], members, expenses, cu
 
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Expense Title</label>
+                <label htmlFor="expense-title-input" className="block text-xs font-semibold text-gray-700 uppercase mb-1">Expense Title</label>
                 <input
+                  id="expense-title-input"
                   type="text"
                   required
                   value={title}
@@ -499,8 +506,9 @@ export default function ExpenseTracker({ trip, stops = [], members, expenses, cu
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Amount ({currency})</label>
+                  <label htmlFor="expense-amount-input" className="block text-xs font-semibold text-gray-700 uppercase mb-1">Amount ({currency})</label>
                   <input
+                    id="expense-amount-input"
                     type="number"
                     step="0.01"
                     min="0.01"
@@ -513,8 +521,9 @@ export default function ExpenseTracker({ trip, stops = [], members, expenses, cu
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Category</label>
+                  <label htmlFor="expense-category-select" className="block text-xs font-semibold text-gray-700 uppercase mb-1">Category</label>
                   <select
+                    id="expense-category-select"
                     value={category}
                     onChange={(e) => setCategory(e.target.value)}
                     className="w-full px-3 py-2.5 border border-gray-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none text-sm bg-white"
@@ -528,8 +537,9 @@ export default function ExpenseTracker({ trip, stops = [], members, expenses, cu
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Date & Time</label>
+                  <label htmlFor="expense-date-input" className="block text-xs font-semibold text-gray-700 uppercase mb-1">Date & Time</label>
                   <input
+                    id="expense-date-input"
                     type="datetime-local"
                     required
                     value={dateTimestamp}
@@ -539,8 +549,9 @@ export default function ExpenseTracker({ trip, stops = [], members, expenses, cu
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Paid By (One Person)</label>
+                  <label htmlFor="expense-paid-by-select" className="block text-xs font-semibold text-gray-700 uppercase mb-1">Paid By (One Person)</label>
                   <select
+                    id="expense-paid-by-select"
                     value={paidById}
                     onChange={(e) => setPaidById(e.target.value)}
                     className="w-full px-3 py-2.5 border border-gray-300 rounded-xl focus:ring-2 focus:ring-emerald-500 focus:outline-none text-sm bg-white font-semibold text-gray-800"
@@ -554,11 +565,12 @@ export default function ExpenseTracker({ trip, stops = [], members, expenses, cu
 
               {/* Split Type */}
               <div className="flex items-center justify-between bg-gray-50 p-3 rounded-xl border border-gray-200">
-                <label className="text-xs font-semibold text-gray-700 uppercase">Split Type:</label>
+                <label htmlFor="expense-split-type-select" className="text-xs font-semibold text-gray-700 uppercase">Split Type:</label>
                 <select
+                  id="expense-split-type-select"
                   value={splitType}
                   onChange={(e) => setSplitType(e.target.value)}
-                  className="px-2.5 py-1.5 border border-gray-300 rounded-lg text-xs font-semibold bg-white"
+                  className="px-2.5 py-1.5 border border-gray-300 rounded-lg text-xs font-semibold bg-white focus:ring-2 focus:ring-emerald-500 focus:outline-none"
                 >
                   <option value="equal">Equal Split</option>
                   <option value="exact">Exact Amounts</option>
@@ -577,7 +589,7 @@ export default function ExpenseTracker({ trip, stops = [], members, expenses, cu
                     </span>
                   ) : (
                     <span className="text-[11px] text-gray-500">
-                      💡 Check/uncheck any member to override
+                      Adjust who&apos;s included in this split
                     </span>
                   )}
                 </div>
@@ -590,19 +602,18 @@ export default function ExpenseTracker({ trip, stops = [], members, expenses, cu
                     return (
                       <div
                         key={member.id}
-                        onClick={() => toggleParticipant(member.id)}
-                        className={`flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 p-3 rounded-xl border cursor-pointer transition-all ${
+                        className={`flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 p-3 rounded-xl border transition-all ${
                           isSelected
                             ? 'bg-emerald-50 border-emerald-300'
                             : 'bg-white border-gray-200 hover:bg-gray-50'
                         }`}
                       >
-                        <div className="flex items-center space-x-3 min-w-0 flex-1">
+                        <label className="flex items-center space-x-3 min-w-0 flex-1 cursor-pointer">
                           <input
                             type="checkbox"
                             checked={isSelected}
-                            onChange={() => {}}
-                            className="w-4 h-4 text-emerald-600 rounded focus:ring-emerald-500 flex-shrink-0"
+                            onChange={() => toggleParticipant(member.id)}
+                            className="w-4 h-4 text-emerald-600 rounded focus:ring-2 focus:ring-emerald-500 flex-shrink-0"
                           />
                           <div className="min-w-0">
                             <div className="text-sm font-semibold text-gray-900 flex items-center gap-1.5 flex-wrap">
@@ -620,15 +631,16 @@ export default function ExpenseTracker({ trip, stops = [], members, expenses, cu
                               )}
                             </div>
                           </div>
-                        </div>
+                        </label>
 
                         {splitType === 'exact' && isSelected && (
-                          <div className="flex items-center space-x-1.5 flex-shrink-0 ml-7 sm:ml-0" onClick={(e) => e.stopPropagation()}>
+                          <div className="flex items-center space-x-1.5 flex-shrink-0 ml-7 sm:ml-0">
                             <span className="text-xs text-gray-500">{currency}</span>
                             <input
                               type="number"
                               step="0.01"
                               min="0"
+                              aria-label={`Exact amount for ${member.name}`}
                               value={exactAmounts[member.id] ?? ''}
                               onChange={(e) => handleExactAmountChange(member.id, e.target.value)}
                               placeholder="0.00"

@@ -9,6 +9,7 @@ import {
 } from '../utils/date';
 import { useToast } from '../context/ToastContext';
 import { copyToClipboard } from '../utils/clipboard';
+import { useModalFocusTrap } from '../utils/useModalFocusTrap';
 
 const TRAVEL_MODES = [
   { id: 'train', label: 'Train', icon: Train, color: 'text-amber-600 bg-amber-50 border-amber-200' },
@@ -30,6 +31,9 @@ export default function RouteManager({ trip, stops, onSaveStop, onDeleteStop, on
   const reorderingRef = useRef(false);
   const hasEditedArrivalRef = useRef(false);
   const hasEditedDepartureRef = useRef(false);
+  const stopModalRef = useRef(null);
+
+  useModalFocusTrap(isModalOpen, stopModalRef);
 
   // Form state
   const [name, setName] = useState('');
@@ -222,13 +226,13 @@ export default function RouteManager({ trip, stops, onSaveStop, onDeleteStop, on
         <div className="flex-1 min-w-0">
           <div className="flex items-center space-x-2 text-blue-100 text-xs sm:text-sm font-semibold uppercase tracking-wider mb-1">
             <MapPin className="w-4 h-4 text-amber-300 flex-shrink-0" />
-            <span>Multi-Stop Route Planning</span>
+            <span>Trip Itinerary</span>
           </div>
           <h1 className="text-xl sm:text-2xl lg:text-3xl font-extrabold tracking-tight break-words">
             {trip?.origin} ➔ {trip?.destination}
           </h1>
           <p className="text-blue-100 text-xs sm:text-sm mt-1">
-            Plan your route, insert intermediate stops mid-trip, and select travel modes for each journey leg.
+            Add stops, stay times, and travel modes for each part of the trip.
           </p>
         </div>
 
@@ -421,7 +425,9 @@ export default function RouteManager({ trip, stops, onSaveStop, onDeleteStop, on
           aria-label={editingStop ? 'Edit Stop' : 'Add New Stop to Route'}
         >
           <div
-            className="bg-white rounded-2xl shadow-xl max-w-lg w-full p-4 sm:p-6 max-h-[90vh] overflow-y-auto relative"
+            ref={stopModalRef}
+            tabIndex={-1}
+            className="bg-white rounded-2xl shadow-xl max-w-lg w-full p-4 sm:p-6 max-h-[90vh] overflow-y-auto relative focus:outline-none"
             onClick={(e) => e.stopPropagation()}
           >
             <button
@@ -440,8 +446,9 @@ export default function RouteManager({ trip, stops, onSaveStop, onDeleteStop, on
 
             <form onSubmit={handleSubmit} className="space-y-4">
               <div>
-                <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Stop / City Name</label>
+                <label htmlFor="stop-name-input" className="block text-xs font-semibold text-gray-700 uppercase mb-1">Stop / City Name</label>
                 <input
+                  id="stop-name-input"
                   type="text"
                   required
                   value={name}
@@ -453,8 +460,9 @@ export default function RouteManager({ trip, stops, onSaveStop, onDeleteStop, on
 
               {!editingStop && stops.length > 0 && (
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Insert Position in Route</label>
+                  <label htmlFor="stop-insert-position" className="block text-xs font-semibold text-gray-700 uppercase mb-1">Insert Position in Route</label>
                   <select
+                    id="stop-insert-position"
                     value={insertIndex}
                     onChange={(e) => handleInsertPositionChange(Number(e.target.value))}
                     className="w-full px-3 py-2.5 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none text-sm bg-white"
@@ -473,8 +481,9 @@ export default function RouteManager({ trip, stops, onSaveStop, onDeleteStop, on
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Arrival Date &amp; Time</label>
+                  <label htmlFor="stop-arrival-input" className="block text-xs font-semibold text-gray-700 uppercase mb-1">Arrival Date &amp; Time</label>
                   <input
+                    id="stop-arrival-input"
                     type="datetime-local"
                     required
                     value={arrivalTime}
@@ -484,8 +493,9 @@ export default function RouteManager({ trip, stops, onSaveStop, onDeleteStop, on
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Departure Date &amp; Time</label>
+                  <label htmlFor="stop-departure-input" className="block text-xs font-semibold text-gray-700 uppercase mb-1">Departure Date &amp; Time</label>
                   <input
+                    id="stop-departure-input"
                     type="datetime-local"
                     min={arrivalTime || undefined}
                     value={departureTime}
@@ -506,8 +516,9 @@ export default function RouteManager({ trip, stops, onSaveStop, onDeleteStop, on
               )}
 
               <div>
-                <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Travel Mode to Next Stop</label>
+                <label htmlFor="stop-travel-mode" className="block text-xs font-semibold text-gray-700 uppercase mb-1">Travel Mode to Next Stop</label>
                 <select
+                  id="stop-travel-mode"
                   value={travelModeToNext}
                   onChange={(e) => setTravelModeToNext(e.target.value)}
                   className="w-full px-3 py-2.5 border border-gray-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:outline-none text-sm bg-white"
@@ -519,8 +530,9 @@ export default function RouteManager({ trip, stops, onSaveStop, onDeleteStop, on
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Notes & Recommendations</label>
+                <label htmlFor="stop-notes-input" className="block text-xs font-semibold text-gray-700 uppercase mb-1">Notes & Recommendations</label>
                 <textarea
+                  id="stop-notes-input"
                   rows="3"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}

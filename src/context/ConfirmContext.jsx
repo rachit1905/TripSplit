@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useCallback, useEffect, useRef } from 'react';
+import { useModalFocusTrap } from '../utils/useModalFocusTrap';
 
 const ConfirmContext = createContext(null);
 
@@ -6,6 +7,9 @@ export function ConfirmProvider({ children }) {
   const [confirm, setConfirm] = useState(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const processingRef = useRef(false);
+  const dialogPanelRef = useRef(null);
+
+  useModalFocusTrap(Boolean(confirm), dialogPanelRef);
 
   const requestConfirm = useCallback((message, onConfirm, options = {}) => {
     setConfirm({
@@ -61,7 +65,9 @@ export function ConfirmProvider({ children }) {
           aria-labelledby="confirm-dialog-title"
         >
           <div
-            className="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-5 sm:p-6 transition-all"
+            ref={dialogPanelRef}
+            tabIndex={-1}
+            className="bg-white rounded-2xl shadow-2xl max-w-sm w-full p-5 sm:p-6 transition-all focus:outline-none"
             onClick={(e) => e.stopPropagation()}
           >
             <h3 id="confirm-dialog-title" className="text-lg font-bold text-gray-900 mb-2">

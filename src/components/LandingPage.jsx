@@ -26,12 +26,12 @@ export default function LandingPage({ onSignIn, pendingJoinCode = '', onDismissI
     {
       icon: Handshake,
       title: 'Minimized Debt Settlement',
-      description: 'Our greedy algorithm eliminates circular debts (A→B→C→A) to generate the fewest possible transactions. Mark settlements complete with confetti celebration and export WhatsApp-ready summaries.'
+      description: 'Automatically cancels out overlapping debts so your group makes the fewest transfers, with one-click settlement tracking and WhatsApp summaries.'
     },
     {
       icon: Globe,
       title: 'Multi-Currency & Real-time Sync',
-      description: 'Support for ₹, $, €, £ with Firebase real-time sync across all devices. Works offline with LocalStorage fallback for instant evaluation.'
+      description: 'Track trips in ₹, $, €, or £ with live cloud sync across your group\'s devices.'
     }
   ];
 
@@ -114,7 +114,7 @@ export default function LandingPage({ onSignIn, pendingJoinCode = '', onDismissI
             <div className="flex flex-wrap items-center gap-4 sm:gap-6 text-blue-100 text-xs sm:text-sm">
               <div className="flex items-center space-x-2">
                 <CheckCircle2 className="w-4 h-4 text-amber-300" />
-                <span>Email/Password authentication</span>
+                <span>Private group invite links</span>
               </div>
               <div className="flex items-center space-x-2">
                 <CheckCircle2 className="w-4 h-4 text-amber-300" />
@@ -201,7 +201,7 @@ export default function LandingPage({ onSignIn, pendingJoinCode = '', onDismissI
             <div className="relative max-w-3xl">
               <div className="flex items-center space-x-2 mb-4 sm:mb-6">
                 <Sparkles className="w-4 h-4 sm:w-5 sm:h-5 text-amber-300" />
-                <span className="text-amber-200 font-semibold text-sm sm:text-base">Real-World Example</span>
+                <span className="text-amber-200 font-semibold text-sm sm:text-base">See It in Action</span>
               </div>
               
               <h2 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold mb-4 sm:mb-6">
@@ -209,7 +209,7 @@ export default function LandingPage({ onSignIn, pendingJoinCode = '', onDismissI
               </h2>
               
               <p className="text-blue-100 text-base sm:text-lg mb-6 sm:mb-8 leading-relaxed">
-                See how TripSplit handles a realistic group trip scenario:
+                How a 5-day group trip stays organized from start to finish:
               </p>
 
               <div className="space-y-3 sm:space-y-4 mb-6 sm:mb-8 text-xs sm:text-sm">
@@ -232,7 +232,7 @@ export default function LandingPage({ onSignIn, pendingJoinCode = '', onDismissI
                     <Receipt className="w-4 h-4" />
                     <span>Expenses: Hotels ₹18,000, Meals ₹8,000, Transport ₹6,000, Activities ₹4,000</span>
                   </p>
-                  <p className="text-blue-100">Equal splits, fixed costs, late-joiner auto-detection</p>
+                  <p className="text-blue-100">Equal &amp; exact splits matched to each person&apos;s dates</p>
                 </div>
                 <div className="bg-white/10 backdrop-blur-sm rounded-xl p-3 sm:p-4 border border-white/20">
                   <p className="font-semibold text-amber-200 mb-2 flex items-center space-x-2">

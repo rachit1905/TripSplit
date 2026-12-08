@@ -88,7 +88,7 @@ export default function SettlementView({ trip, members, expenses, settlements = 
       });
     }
 
-    text += `\nCreated with TripSplit 🚀`;
+    text += `\nShared from TripSplit`;
     window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
   };
 
@@ -181,13 +181,13 @@ export default function SettlementView({ trip, members, expenses, settlements = 
         <div className="flex-1 min-w-0">
           <div className="flex items-center space-x-2 text-emerald-100 text-xs sm:text-sm font-semibold uppercase tracking-wider mb-1">
             <BarChart3 className="w-4 h-4 text-amber-300 flex-shrink-0" />
-            <span>End-of-Trip Analytics & Minimised Debt Settlement</span>
+            <span>Balances &amp; Summary</span>
           </div>
           <h1 className="text-xl sm:text-2xl lg:text-3xl font-extrabold tracking-tight">
-            Balances & Settlement Plan
+            Balances &amp; Settlement Plan
           </h1>
           <p className="text-emerald-100 text-xs sm:text-sm mt-1">
-            Automatic debt simplification greedy algorithm yields minimal transactions.
+            Simplified transfers so everyone settles up in the fewest payments.
           </p>
         </div>
 
@@ -258,7 +258,7 @@ export default function SettlementView({ trip, members, expenses, settlements = 
           <div className="text-2xl lg:text-3xl font-black text-indigo-600 mt-1">
             {summary.settlementPlan.length} {summary.settlementPlan.length === 1 ? 'Payment' : 'Payments'}
           </div>
-          <div className="text-xs text-indigo-500 font-semibold mt-1">Minimised from circular debts</div>
+          <div className="text-xs text-indigo-500 font-semibold mt-1">Simplified across the group</div>
         </div>
       </div>
 
@@ -267,7 +267,7 @@ export default function SettlementView({ trip, members, expenses, settlements = 
         <div className="mb-4">
           <h2 className="text-lg sm:text-xl font-bold text-gray-900 flex items-center space-x-2">
             <Sparkles className="w-5 h-5 text-amber-500 flex-shrink-0" />
-            <span>Smart Settlement Plan</span>
+            <span>Who Pays Whom</span>
           </h2>
           <p className="text-xs text-gray-500 mt-0.5">
             Each member pays directly to settle all balances in the fewest possible transfers.
@@ -339,7 +339,7 @@ export default function SettlementView({ trip, members, expenses, settlements = 
 
       {/* Section 2: Member Net Balances & Consumption Ledger */}
       <div className="bg-white rounded-2xl border border-gray-200 p-4 sm:p-6 shadow-sm mb-6 sm:mb-8">
-        <h2 className="text-lg sm:text-xl font-bold text-gray-900 mb-1">Who Paid vs Who Consumed</h2>
+        <h2 className="text-lg sm:text-xl font-bold text-gray-900 mb-1">Member Balances</h2>
         <p className="text-xs text-gray-500 mb-4">Detailed ledger breakdown per member.</p>
 
         {/* Mobile Cards View */}

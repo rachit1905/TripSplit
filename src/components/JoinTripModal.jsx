@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Users, LogIn, Compass, ArrowRight, X, AlertCircle, Save } from 'lucide-react';
 import { useToast } from '../context/ToastContext';
+import { useModalFocusTrap } from '../utils/useModalFocusTrap';
 
 const CURRENCIES = [
   { symbol: '₹', label: '₹ INR' },
@@ -49,6 +50,9 @@ export default function JoinTripModal({
   const prevDefaultTabRef = useRef(defaultActiveTab);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submittingRef = useRef(false);
+  const modalPanelRef = useRef(null);
+
+  useModalFocusTrap(isOpen, modalPanelRef);
 
   const isUserVerified = user?.emailVerified || user?.providerData?.some(p => p.providerId === 'google.com');
 
@@ -195,7 +199,9 @@ export default function JoinTripModal({
       aria-label={editingTrip ? 'Edit Trip Details' : activeTab === 'join' ? 'Join a Trip' : 'Create a Trip'}
     >
       <div
-        className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-4 sm:p-6 relative max-h-[90vh] overflow-y-auto mx-auto"
+        ref={modalPanelRef}
+        tabIndex={-1}
+        className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-4 sm:p-6 relative max-h-[90vh] overflow-y-auto mx-auto focus:outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         <button
@@ -257,8 +263,9 @@ export default function JoinTripModal({
             <p className="text-xs text-gray-500">Enter the unique trip code to join your group.</p>
 
             <div className="text-left mt-3">
-              <label className="block text-[10px] font-bold text-gray-400 uppercase mb-1 tracking-wider">Join Code</label>
+              <label htmlFor="join-trip-code" className="block text-[10px] font-bold text-gray-600 uppercase mb-1 tracking-wider">Join Code</label>
               <input
+                id="join-trip-code"
                 type="text"
                 required
                 value={joinCode}
@@ -308,8 +315,9 @@ export default function JoinTripModal({
         {(editingTrip || activeTab === 'create') && (
           <form onSubmit={handleCreateOrEditSubmit} className="space-y-4">
             <div>
-              <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Trip Name</label>
+              <label htmlFor="create-trip-name" className="block text-xs font-semibold text-gray-700 uppercase mb-1">Trip Name</label>
               <input
+                id="create-trip-name"
                 type="text"
                 required
                 value={tripName}
@@ -321,8 +329,9 @@ export default function JoinTripModal({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Origin</label>
+                <label htmlFor="create-trip-origin" className="block text-xs font-semibold text-gray-700 uppercase mb-1">Origin</label>
                 <input
+                  id="create-trip-origin"
                   type="text"
                   required
                   value={origin}
@@ -332,8 +341,9 @@ export default function JoinTripModal({
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Destination</label>
+                <label htmlFor="create-trip-destination" className="block text-xs font-semibold text-gray-700 uppercase mb-1">Destination</label>
                 <input
+                  id="create-trip-destination"
                   type="text"
                   required
                   value={destination}
@@ -346,8 +356,9 @@ export default function JoinTripModal({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Start Date</label>
+                <label htmlFor="create-trip-start-date" className="block text-xs font-semibold text-gray-700 uppercase mb-1">Start Date</label>
                 <input
+                  id="create-trip-start-date"
                   type="date"
                   required
                   value={startDate}
@@ -356,8 +367,9 @@ export default function JoinTripModal({
                 />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">End Date</label>
+                <label htmlFor="create-trip-end-date" className="block text-xs font-semibold text-gray-700 uppercase mb-1">End Date</label>
                 <input
+                  id="create-trip-end-date"
                   type="date"
                   required
                   value={endDate}

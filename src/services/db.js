@@ -149,8 +149,11 @@ export const dbService = {
 
     const creatorTrips = new Map();
     const memberTrips = new Map();
+    let creatorReady = false;
+    let memberReady = false;
 
     const emitMerged = () => {
+      if (!creatorReady || !memberReady) return;
       const merged = new Map([...creatorTrips, ...memberTrips]);
       callback(Array.from(merged.values()));
     };
@@ -160,6 +163,11 @@ export const dbService = {
       (snap) => {
         creatorTrips.clear();
         snap.docs.forEach(d => creatorTrips.set(d.id, { id: d.id, ...d.data() }));
+        creatorReady = true;
+        emitMerged();
+      },
+      () => {
+        creatorReady = true;
         emitMerged();
       }
     );
@@ -169,6 +177,11 @@ export const dbService = {
       (snap) => {
         memberTrips.clear();
         snap.docs.forEach(d => memberTrips.set(d.id, { id: d.id, ...d.data() }));
+        memberReady = true;
+        emitMerged();
+      },
+      () => {
+        memberReady = true;
         emitMerged();
       }
     );

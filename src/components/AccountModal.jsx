@@ -1,7 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { LogIn, UserPlus, LogOut, AlertCircle, CheckCircle2, X } from 'lucide-react';
 import { auth, createUserWithEmailAndPassword, signInWithEmailAndPassword, updateProfile, signInWithPopup, GoogleAuthProvider, sendEmailVerification, signOut } from '../firebase/config';
 import { useToast } from '../context/ToastContext';
+import { useModalFocusTrap } from '../utils/useModalFocusTrap';
 
 export default function AccountModal({
   isOpen,
@@ -16,6 +17,9 @@ export default function AccountModal({
   const [isSignUp, setIsSignUp] = useState(true);
   const [authError, setAuthError] = useState('');
   const [isAuthLoading, setIsAuthLoading] = useState(false);
+  const modalPanelRef = useRef(null);
+
+  useModalFocusTrap(isOpen, modalPanelRef);
 
   const isUserVerified = user?.emailVerified || user?.providerData?.some(p => p.providerId === 'google.com');
   const isGoogleUser = user?.providerData?.some(p => p.providerId === 'google.com');
@@ -114,7 +118,9 @@ export default function AccountModal({
       aria-label="Account modal"
     >
       <div
-        className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-4 sm:p-6 relative max-h-[90vh] overflow-y-auto"
+        ref={modalPanelRef}
+        tabIndex={-1}
+        className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-4 sm:p-6 relative max-h-[90vh] overflow-y-auto focus:outline-none"
         onClick={(e) => e.stopPropagation()}
       >
         <button
@@ -216,7 +222,7 @@ export default function AccountModal({
 
             <div className="relative my-4 sm:my-6 text-center">
               <hr className="border-gray-200" />
-              <span className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 bg-white px-3 sm:px-4 text-[10px] font-bold text-gray-400 uppercase">Or continue with email</span>
+              <span className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 bg-white px-3 sm:px-4 text-[10px] font-bold text-gray-500 uppercase">Or continue with email</span>
             </div>
 
             <form onSubmit={handleAuthSubmit} className="space-y-3 sm:space-y-4">
@@ -228,39 +234,42 @@ export default function AccountModal({
 
               {isSignUp && (
                 <div>
-                  <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Full Name</label>
+                  <label htmlFor="account-auth-name" className="block text-xs font-semibold text-gray-700 uppercase mb-1">Full Name</label>
                   <input
+                    id="account-auth-name"
                     type="text"
                     required
                     value={authName}
                     onChange={(e) => setAuthName(e.target.value)}
                     placeholder="e.g. Aman Sharma"
-                    className="w-full px-4 py-2 border border-gray-300 rounded-xl text-sm"
+                    className="w-full px-4 py-2 border border-gray-300 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 focus:outline-none"
                   />
                 </div>
               )}
 
               <div>
-                <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Email</label>
+                <label htmlFor="account-auth-email" className="block text-xs font-semibold text-gray-700 uppercase mb-1">Email</label>
                 <input
+                  id="account-auth-email"
                   type="email"
                   required
                   value={authEmail}
                   onChange={(e) => setAuthEmail(e.target.value)}
                   placeholder="user@example.com"
-                  className="w-full px-4 py-2 border border-gray-300 rounded-xl text-sm"
+                  className="w-full px-4 py-2 border border-gray-300 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 focus:outline-none"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-gray-700 uppercase mb-1">Password</label>
+                <label htmlFor="account-auth-password" className="block text-xs font-semibold text-gray-700 uppercase mb-1">Password</label>
                 <input
+                  id="account-auth-password"
                   type="password"
                   required
                   value={authPassword}
                   onChange={(e) => setAuthPassword(e.target.value)}
                   placeholder="••••••••"
-                  className="w-full px-4 py-2 border border-gray-300 rounded-xl text-sm"
+                  className="w-full px-4 py-2 border border-gray-300 rounded-xl text-sm focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 focus:outline-none"
                 />
               </div>
 
